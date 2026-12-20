@@ -914,7 +914,12 @@ void Solver::undo() {
 }
 
 auto Solver::decide(Clingo::Assignment const &assign, lit_t fallback) -> lit_t {
-    static_cast<void>(assign);
+    // Note: Order literals whose values lie outside of the current bounds are
+    // not necessarily assigned. This happens for literals introduced after the
+    // bounds have been propagated, e.g., when a constraint is translated into
+    // an order literal. In this case, the order literal at the bound can
+    // already be assigned and we keep the fallback literal.
+    auto is_free = [&assign](lit_t lit) -> bool { return lit != 0 && !assign.value(lit).has_value(); };
     switch (config_.heuristic()) {
         case Heuristic::None: {
             break;
@@ -923,16 +928,15 @@ auto Solver::decide(Clingo::Assignment const &assign, lit_t fallback) -> lit_t {
             if (auto const &olit = litmap_at_(fallback); olit.valid(fallback)) {
                 auto &vs = var_state(olit.var());
                 // make the literal as small as possible
-                auto lit = vs.lit_ge(vs.lower_bound());
-                assert(!assign.value(lit).has_value());
-                return lit;
-            }
-            if (auto const &olit = litmap_at_(-fallback); olit.valid(-fallback)) {
+                if (auto lit = vs.lit_ge(vs.lower_bound()); is_free(lit)) {
+                    return lit;
+                }
+            } else if (auto const &olit = litmap_at_(-fallback); olit.valid(-fallback)) {
                 auto &vs = var_state(olit.var());
                 // make the literal as large as possible
-                auto lit = -vs.lit_lt(vs.upper_bound());
-                assert(!assign.value(lit).has_value());
-                return lit;
+                if (auto lit = -vs.lit_lt(vs.upper_bound()); is_free(lit)) {
+                    return lit;
+                }
             }
             break;
         }

@@ -262,6 +262,20 @@ TEST_CASE_METHOD(Fixture, "solving empty", "[clingo]") {
     REQUIRE(ctl.stats()["solving"]["solvers"]["choices"].value() == 0);
 }
 
+TEST_CASE_METHOD(Fixture, "solving order heuristic", "[clingo]") {
+    // the constraint with head b introduces an order literal below the lower
+    // bound of a that is not assigned when the heuristic is called
+    cfg["clingcon.order_heuristic"] = GENERATE("none", "max-chain");
+    theory.rewrite(lib, ctl,
+                   "&dom { 2..5 } = a.\n"
+                   "&sum { -3*a } >= -1 :- b.\n"
+                   "b :- &sum { -3*a; 3*a : b } >= -2.\n");
+    ctl.ground();
+    theory.prepare(ctl);
+    auto result = solve(ctl);
+    REQUIRE(result == (RV{{{{sym_a, 2}}, {}}, {{{sym_a, 3}}, {}}, {{{sym_a, 4}}, {}}, {{{sym_a, 5}}, {}}}));
+}
+
 TEST_CASE_METHOD(Fixture, "solving symbols", "[clingo]") {
     theory.rewrite(lib, ctl, "&diff{ (\"foo\\\\\\nbar\\\"foo\",123) - 0 } = 17.\n");
     ctl.ground();
