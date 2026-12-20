@@ -19,9 +19,13 @@ include(CMakeDependentOption)
 include(CMakePackageConfigHelpers)
 include(macros)
 
+# the minimum clingo version required
+set(CLINGCON_CLINGO_VERSION 6.0.0)
+
 option(CLINGCON_CROSSCHECK "enable additional state checking" OFF)
 cmake_dependent_option(CLINGCON_BUILD_SHARED "build shared library" ON "NOT DEFINED SKBUILD" ON)
 cmake_dependent_option(CLINGCON_MANAGE_RPATH "manage rpath when installing" ON "NOT DEFINED SKBUILD" OFF)
+cmake_dependent_option(CLINGCON_USE_VERSION_SCRIPT "use a version script to hide C++ symbols" ON "CLINGCON_BUILD_SHARED" OFF)
 cmake_dependent_option(CLINGCON_USE_VISIBILITY "enable visibility attributes" ON "CLINGCON_BUILD_SHARED" OFF)
 cmake_dependent_option(CLINGCON_PROFILE "profile the system" OFF "NOT DEFINED SKBUILD" OFF)
 cmake_dependent_option(CLINGCON_BUILD_PYTHON "build python library" ON "NOT DEFINED SKBUILD" ON)
@@ -88,7 +92,7 @@ else()
     if(NOT CLINGCON_BUILD_SHARED)
         set(CLINGCON_INSTALL_EXTRA ON)
     endif()
-    find_package(clingo 6.0.0 REQUIRED)
+    find_package(clingo ${CLINGCON_CLINGO_VERSION} REQUIRED)
 endif()
 
 if(CLINGCON_BUILD_TESTS)

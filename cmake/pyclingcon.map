@@ -1,0 +1,4 @@
+{
+    global: clingcon_*; PyInit_*;
+    local: *;
+};

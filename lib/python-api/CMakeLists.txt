@@ -1,7 +1,7 @@
 # [[[source: src
 set(ide_source_group "Source Files")
 set(source-group
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/clingcon.cc")
+    "src/clingcon.cc")
 source_group("${ide_source_group}" FILES ${source-group})
 set(source
     ${source-group})
@@ -20,9 +20,15 @@ if(pyclingcon_sabi AND pyclingcon_suffix AND NOT Python_FREE_THREADED)
     string(REPLACE ".abi3t" ".abi3" pyclingcon_suffix "${pyclingcon_suffix}")
     set_target_properties(pyclingcon PROPERTIES SUFFIX "${pyclingcon_suffix}")
 endif()
-clingcon_target_properties(TARGET pyclingcon FOLDER "lib" SUBDIR "python")
-set_target_properties(pyclingcon PROPERTIES OUTPUT_NAME "clingcon")
+potassco_target_properties(TARGETS pyclingcon FOLDER "lib" SUBDIR "python")
+set_target_properties(pyclingcon PROPERTIES
+    OUTPUT_NAME "clingcon"
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON)
 target_link_libraries(pyclingcon PRIVATE clingcon)
+if(CLINGCON_USE_VERSION_SCRIPT AND UNIX AND NOT APPLE)
+    set_target_properties(pyclingcon PROPERTIES LINK_FLAGS "-Wl,--version-script='${CMAKE_SOURCE_DIR}/cmake/pyclingcon.map'")
+endif()
 if(WIN32)
     # rely on CMake for linking instead of the pragma in pyconfig.h (Python 3.14+)
     target_compile_definitions(pyclingcon PRIVATE Py_NO_LINK_LIB)
@@ -32,15 +38,10 @@ if(CLINGCON_INSTALL_WHEEL)
     install(TARGETS pyclingcon
         RUNTIME DESTINATION "."
         LIBRARY DESTINATION ".")
-    if(CLINGCON_BUILD_SHARED)
-        if(APPLE)
-            set_target_properties(pyclingcon PROPERTIES
-                INSTALL_NAME_DIR "@loader_path")
-        elseif(UNIX)
-            set_target_properties(pyclingcon
-                PROPERTIES INSTALL_RPATH "$ORIGIN"
-                BUILD_WITH_INSTALL_RPATH TRUE)
-        endif()
+    if(CLINGCON_BUILD_SHARED AND UNIX AND NOT APPLE)
+        set_target_properties(pyclingcon
+            PROPERTIES INSTALL_RPATH "$ORIGIN"
+            BUILD_WITH_INSTALL_RPATH TRUE)
     endif()
 elseif(CLINGCON_INSTALL_DEFAULT)
     if(PYCLINGCON_INSTALL_DIR STREQUAL "")
@@ -87,13 +88,13 @@ if(CLINGCON_BUILD_TESTS)
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:pyclingcon>" "${python_subdir}"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:clingo::pyclingo>" "${python_subdir}")
         pytest_discover_tests(
-            test_pyclingo
+            test_pyclingcon
             PYTHON_PATH_PREPEND "${python_subdir}"
             WORKING_DIRECTORY "tests"
             DEPENDS pyclingcon)
     else()
         pytest_discover_tests(
-            test_pyclingo
+            test_pyclingcon
             PYTHON_PATH_PREPEND "$<TARGET_FILE_DIR:pyclingcon>" "$<TARGET_FILE_DIR:clingo::pyclingo>"
             LIBRARY_PATH_PREPEND "$<TARGET_FILE_DIR:clingcon>" "$<TARGET_FILE_DIR:clingo::clingo>"
             WORKING_DIRECTORY "tests"

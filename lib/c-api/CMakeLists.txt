@@ -1,26 +1,26 @@
 # [[[header: include
 set(ide_header_group "Header Files")
-set(header-group-include
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/clingcon.h")
-source_group("${ide_header_group}\\include" FILES ${header-group-include})
+set(header-group
+    "include/clingcon.h")
+source_group("${ide_header_group}" FILES ${header-group})
 set(header
-    ${header-group-include})
+    ${header-group})
 # ]]]
 # [[[source: src
 set(ide_source_group "Source Files")
 set(source-group
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/clingcon.cc")
+    "src/clingcon.cc")
 source_group("${ide_source_group}" FILES ${source-group})
 set(source
     ${source-group})
 # ]]]
 # [[[test: tests
 set(ide_test_group "Test Files")
-set(test-group-tests
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/solve.cc")
-source_group("${ide_test_group}\\tests" FILES ${test-group-tests})
+set(test-group
+    "tests/solve.cc")
+source_group("${ide_test_group}" FILES ${test-group})
 set(test
-    ${test-group-tests})
+    ${test-group})
 # ]]]
 
 if(CLINGCON_BUILD_SHARED)
@@ -32,7 +32,8 @@ endif()
 potassco_git_hash(clingcon)
 
 add_library(clingcon ${lib_type})
-clingcon_target_properties(TARGET clingcon FOLDER "lib" TYPE default)
+potassco_target_properties(TARGETS clingcon FOLDER "lib" TYPE default)
+potassco_check_headers(TARGET clingcon HEADERS ${header})
 target_sources(clingcon PRIVATE ${header} ${source})
 target_include_directories(clingcon PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
@@ -42,6 +43,9 @@ if(CLINGCON_USE_VISIBILITY)
     target_compile_definitions(clingcon PRIVATE "$<BUILD_INTERFACE:CLINGCON_BUILD_LIBRARY>")
 else()
     target_compile_definitions(clingcon PUBLIC CLINGCON_NO_VISIBILITY)
+endif()
+if(CLINGCON_USE_VERSION_SCRIPT AND UNIX AND NOT APPLE)
+    set_target_properties(clingcon PROPERTIES LINK_FLAGS "-Wl,--version-script='${CMAKE_SOURCE_DIR}/cmake/clingcon.map'")
 endif()
 
 if(CLINGCON_INSTALL_DEFAULT)
@@ -90,14 +94,14 @@ if(CLINGCON_BUILD_TESTS)
     endif()
 
     add_library(clingcon_t STATIC)
-    clingcon_target_properties(TARGET clingcon_t FOLDER "lib")
+    potassco_target_properties(TARGETS clingcon_t FOLDER "lib")
     target_sources(clingcon_t PRIVATE ${header} ${source})
     target_link_libraries(clingcon_t PUBLIC clingcon-solver_t PRIVATE clingcon-hash)
     target_include_directories(clingcon_t PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
     target_compile_definitions(clingcon_t PUBLIC CLINGCON_NO_VISIBILITY)
 
     add_executable(test_clingcon)
-    clingcon_target_properties(TARGET test_clingcon FOLDER "test" SUBDIR "tests")
+    potassco_target_properties(TARGETS test_clingcon FOLDER "test" SUBDIR "tests")
     target_sources(test_clingcon PRIVATE ${test})
     target_link_libraries(test_clingcon PRIVATE clingcon_t Catch2::Catch2WithMain)
     catch_discover_tests(test_clingcon DL_PATH "$<TARGET_FILE_DIR:clingo::clingo>")
