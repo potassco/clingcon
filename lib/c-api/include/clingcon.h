@@ -65,7 +65,9 @@ extern "C" {
 #endif
 #endif
 
-CLINGCON_VISIBILITY_DEFAULT auto clingcon_create(clingo_lib_t *lib, clingo_theory_t *theory) -> bool;
+// this is a C header: keep the C function syntax
+// NOLINTNEXTLINE(modernize-use-trailing-return-type)
+CLINGCON_VISIBILITY_DEFAULT bool clingcon_create(clingo_lib_t *lib, clingo_theory_t *theory);
 
 #ifdef __cplusplus
 }
