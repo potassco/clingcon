@@ -290,6 +290,8 @@ TEST_CASE_METHOD(Fixture, "solving nonlinear", "[clingo]") {
         {"{ d }. :- &nsum { a*b; -c } <= 0, d.", 99 + 54},
         {"{ d }. :- &nsum { a*b; -c } = 0, d.", 99 + 90},
         {"{ d }. d :- &nsum { a*b; -c } >= 1.", 99 + 45},
+        // the linear bound of c is computed with a negative coefficient
+        {"&nsum { -3*c; a*c } < 1.", 54},
     }));
     CAPTURE(prg);
     cfg["clingcon.check_solution"] = "1";

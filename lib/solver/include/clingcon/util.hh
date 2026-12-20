@@ -88,7 +88,8 @@ template <typename I> auto floordiv(I n, I m) -> I {
 template <typename I> auto ceildiv(I n, I m) -> I {
     using std::div;
     auto a = div(n, m);
-    if (((n < 0) ^ (m < 0)) && a.rem != 0) {
+    // division truncates, which rounds down if the quotient is positive
+    if (!((n < 0) ^ (m < 0)) && a.rem != 0) {
         a.quot++;
     }
     return a.quot;

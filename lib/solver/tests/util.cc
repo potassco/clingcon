@@ -25,6 +25,7 @@
 #include "clingcon/util.hh"
 #include "clingcon/solver.hh"
 #include <algorithm>
+#include <cmath>
 #include <catch2/catch_test_macros.hpp>
 
 using namespace Clingcon;
@@ -122,6 +123,17 @@ TEST_CASE("util", "[util]") { // NOLINT
         REQUIRE(midpoint(b, b + 1) == b + 0);
         REQUIRE(midpoint(b, b + 2) == b + 1);
         REQUIRE(midpoint(b, b + 3) == b + 1);
+    }
+
+    SECTION("division") {
+        for (int n = -7; n <= 7; ++n) {
+            for (int m : {-3, -2, -1, 1, 2, 3}) {
+                CAPTURE(n, m);
+                auto q = static_cast<double>(n) / m;
+                REQUIRE(floordiv(n, m) == static_cast<int>(std::floor(q)));
+                REQUIRE(ceildiv(n, m) == static_cast<int>(std::ceil(q)));
+            }
+        }
     }
 
     SECTION("unique-vec") {
