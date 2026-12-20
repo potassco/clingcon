@@ -289,6 +289,7 @@ class ConfigHeuristic {
 
   private:
     static constexpr auto map_ = make_enum_string_map<Heuristic>({
+        {"none", Heuristic::None},
         {"no", Heuristic::None},
         {"max-chain", Heuristic::MaxChain},
     });
