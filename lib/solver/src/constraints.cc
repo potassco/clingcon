@@ -1400,8 +1400,11 @@ class NonlinearConstraintState : public AbstractConstraintState {
     [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc, bool check_state) -> bool override {
         // TODO: This implementation is just a first shot that has to be
         // refined further.
-        static_cast<void>(cc);
         static_cast<void>(check_state);
+
+        auto ass = cc.assignment();
+        auto clit = constraint_.literal();
+        assert(!ass.is_false(clit));
 
         auto &vs_x = solver.var_state(constraint_.var_x());
         auto &vs_y = solver.var_state(constraint_.var_y());
@@ -1457,7 +1460,15 @@ class NonlinearConstraintState : public AbstractConstraintState {
                     reason.emplace_back(solver.get_literal(cc, *vs_z, vs_z->lower_bound() - 1));
                 }
             }
+            // the constraint literal has to be false
+            reason.emplace_back(-clit);
+            solver.mark_inactive(*this);
             return cc.add_clause(reason);
+        }
+
+        // bounds are only propagated if the constraint literal is true
+        if (!ass.is_true(clit)) {
+            return true;
         }
 
         // TODO: the code has to be refined.
@@ -1482,6 +1493,7 @@ class NonlinearConstraintState : public AbstractConstraintState {
                     reason.emplace_back(-solver.get_literal(cc, vs_y, vs_y.upper_bound()));
                     reason.emplace_back(solver.get_literal(cc, vs_y, vs_y.lower_bound() - 1));
 
+                    reason.emplace_back(-clit);
                     reason.emplace_back(solver.get_literal(cc, *vs_z, static_cast<val_t>(bound_z)));
                     if (!cc.add_clause(reason)) {
                         return false;
@@ -1498,6 +1510,7 @@ class NonlinearConstraintState : public AbstractConstraintState {
                     reason.emplace_back(-solver.get_literal(cc, vs_y, vs_y.upper_bound()));
                     reason.emplace_back(solver.get_literal(cc, vs_y, vs_y.lower_bound() - 1));
 
+                    reason.emplace_back(-clit);
                     reason.emplace_back(-solver.get_literal(cc, *vs_z, static_cast<val_t>(bound_z) - 1));
                     if (!cc.add_clause(reason)) {
                         return false;

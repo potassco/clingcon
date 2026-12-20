@@ -276,6 +276,30 @@ TEST_CASE_METHOD(Fixture, "solving order heuristic", "[clingo]") {
     REQUIRE(result == (RV{{{{sym_a, 2}}, {}}, {{{sym_a, 3}}, {}}, {{{sym_a, 4}}, {}}, {{{sym_a, 5}}, {}}}));
 }
 
+TEST_CASE_METHOD(Fixture, "solving nonlinear", "[clingo]") {
+    // a and b range over 9 pairs with products 0 (5 times), 1, 2 (2 times),
+    // and 4, and c over 11 values
+    auto [prg, n] = GENERATE(Catch::Generators::table<char const *, size_t>({
+        {"&nsum { a*b; -c } = 0.", 9},
+        {"&nsum { a*b; -c } <= 0.", 45},
+        {"&nsum { a*b; -c } != 0.", 90},
+        {"&nsum { -c; a*b } != 0.", 90},
+        {"&nsum { a*b; a*b } != 0.", 44},
+        {"{ d }. &nsum { a*b; -c } > 0 :- d.", 99 + 54},
+        {"{ d }. &nsum { a*b; -c } != 0 :- d.", 99 + 90},
+        {"{ d }. :- &nsum { a*b; -c } <= 0, d.", 99 + 54},
+        {"{ d }. :- &nsum { a*b; -c } = 0, d.", 99 + 90},
+        {"{ d }. d :- &nsum { a*b; -c } >= 1.", 99 + 45},
+    }));
+    CAPTURE(prg);
+    cfg["clingcon.check_solution"] = "1";
+    theory.rewrite(lib, ctl,
+                   std::string{"&dom { -2..0 } = a. &dom { -2..0 } = b. &dom { -5..5 } = c.\n"} + prg + "\n");
+    ctl.ground();
+    theory.prepare(ctl);
+    REQUIRE(solve(ctl).size() == n);
+}
+
 TEST_CASE_METHOD(Fixture, "solving symbols", "[clingo]") {
     theory.rewrite(lib, ctl, "&diff{ (\"foo\\\\\\nbar\\\"foo\",123) - 0 } = 17.\n");
     ctl.ground();
