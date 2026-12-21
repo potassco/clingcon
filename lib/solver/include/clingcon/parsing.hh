@@ -135,12 +135,23 @@ class AbstractConstraintBuilder {
 
 using NodeCallback = std::function<void(Clingo::AST::Node ast)>;
 
+//! State kept between calls to transform().
+struct RewriteState {
+    //! The number of objective directives rewritten so far.
+    size_t directives = 0;
+    //! The parameters of the current program part.
+    std::vector<std::string> params;
+};
+
 //! Transform the given statement with csp constraints and pass it on to the
 //! given callback.
 //!
 //! Optionally shifts constraints from rule bodies into heads of integrity
-//! constraints if possible.
-void transform(Clingo::Library const &lib, Clingo::AST::Node const &ast, NodeCallback const &cb, bool shift);
+//! constraints if possible. The elements of theory atoms are rewritten to
+//! obtain multiset semantics. The state has to be kept between calls for the
+//! statements of a program to keep identical objective directives apart.
+void transform(Clingo::Library const &lib, Clingo::AST::Node const &ast, RewriteState &state, NodeCallback const &cb,
+               bool shift);
 
 //! Parse the given theory passing the result to the given builder.
 //!

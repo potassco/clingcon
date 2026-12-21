@@ -221,9 +221,10 @@ struct Fixture {
 
     [[nodiscard]] auto transform(std::string_view str, bool shift = true) const -> std::string {
         std::ostringstream oss;
+        auto state = Clingcon::RewriteState{};
         Clingo::AST::parse(lib, str, [&](auto const &stm) -> auto {
             Clingcon::transform(
-                lib, stm,
+                lib, stm, state,
                 [&](Clingo::AST::Node const &stm) -> void {
                     if (stm.type() != Clingo::AST::NodeType::statement_program) {
                         oss << stm.to_string();
@@ -239,8 +240,9 @@ struct Fixture {
         ctl.parse_string(THEORY);
         {
             auto prg = Clingo::AST::Program{lib};
+            auto state = Clingcon::RewriteState{};
             Clingo::AST::parse(lib, str, [&](auto const &stm) -> auto {
-                Clingcon::transform(lib, stm, [&](Clingo::AST::Node const &stm) -> void { prg.add(stm); }, true);
+                Clingcon::transform(lib, stm, state, [&](Clingo::AST::Node const &stm) -> void { prg.add(stm); }, true);
             });
             ctl.join(prg);
         }

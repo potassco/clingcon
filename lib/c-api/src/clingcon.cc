@@ -616,7 +616,7 @@ struct clingcon_theory {
         auto *theory = static_cast<clingcon_theory *>(self);
         CLINGO_TRY {
             transform(
-                theory->lib, Clingo::AST::Node{ast, true},
+                theory->lib, Clingo::AST::Node{ast, true}, theory->rewrite_state,
                 [add, data](Clingo::AST::Node const &ast) -> void { handle_error(add(c_cast(ast), data)); },
                 theory->shift_constraints);
         }
@@ -784,6 +784,7 @@ struct clingcon_theory {
     Clingo::Library lib;
     Propagator propagator{lib};
     Clingo::Options::ParserList parsers;
+    RewriteState rewrite_state;
     bool shift_constraints{true};
     bool initialized{false};
 };

@@ -246,8 +246,9 @@ TEST_CASE_METHOD(Fixture, "sum", "[solving]") {
         auto seh = SolveEventHandler{prp};
         ctl.parse_string(THEORY);
         auto prg = Clingo::AST::Program{lib};
+        auto state = Clingcon::RewriteState{};
         Clingo::AST::parse(lib, R"(&sum { ("a\"b\\c",0) } = 2.)", [&](auto const &stm) -> auto {
-            Clingcon::transform(lib, stm, [&](Clingo::AST::Node const &stm) -> void { prg.add(stm); }, true);
+            Clingcon::transform(lib, stm, state, [&](Clingo::AST::Node const &stm) -> void { prg.add(stm); }, true);
         });
         ctl.join(prg);
         ctl.ground();

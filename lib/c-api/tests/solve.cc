@@ -133,19 +133,33 @@ seq((T1,M),(T2,M),D) :- permutation(T1,T2), duration(T1,M,D).
     //! A handler to gather statistics in a DL theory.
     class Handler : public Clingo::SolveEventHandler {
       public:
-        explicit Handler(Clingo::Theory &theory) : theory_{&theory} {}
+        explicit Handler(Clingo::Theory &theory, bool forward = false) : theory_{&theory}, forward_{forward} {}
         //! Add theory specific statistics.
         void do_stats(Clingo::Stats step, Clingo::Stats accu) override { theory_->stats(step, accu); }
+        //! Optionally pass models to the theory, which is needed for optimization.
+        auto do_model(Clingo::Model model) -> bool override {
+            if (forward_) {
+                theory_->model(model);
+            }
+            return true;
+        }
 
       private:
         Clingo::Theory *theory_; //!< The DL theory.
+        bool forward_;           //!< Whether to pass models to the theory.
     };
 
-    //! Solve a given problem returning all models.
-    auto solve(Clingo::Control &ctl) -> RV {
+    //! Solve a given problem returning all models or only the last one.
+    //!
+    //! In the latter case, models are passed to the theory to enable
+    //! optimization and the last model of an optimization run is optimal.
+    auto solve(Clingo::Control &ctl, bool last = false) -> RV {
         using namespace Clingo;
         RV result;
-        for (auto &&m : ctl.start_solve({}, SolveFlags::yield, Handler{theory})) {
+        for (auto &&m : ctl.start_solve({}, SolveFlags::yield, Handler{theory, last})) {
+            if (last) {
+                result.clear();
+            }
             result.emplace_back();
             auto &sol = result.back().first;
             auto &sol_bool = result.back().second;
@@ -295,11 +309,76 @@ TEST_CASE_METHOD(Fixture, "solving nonlinear", "[clingo]") {
     }));
     CAPTURE(prg);
     cfg["clingcon.check_solution"] = "1";
-    theory.rewrite(lib, ctl,
-                   std::string{"&dom { -2..0 } = a. &dom { -2..0 } = b. &dom { -5..5 } = c.\n"} + prg + "\n");
+    theory.rewrite(lib, ctl, std::string{"&dom { -2..0 } = a. &dom { -2..0 } = b. &dom { -5..5 } = c.\n"} + prg + "\n");
     ctl.ground();
     theory.prepare(ctl);
     REQUIRE(solve(ctl).size() == n);
+}
+
+TEST_CASE_METHOD(Fixture, "solving multiset", "[clingo]") {
+    auto x = Function(lib, "x");
+    // every element and each of its ground instances counts
+    auto const *prg = GENERATE("&sum { x; x } = 2.",              // duplicate elements
+                               "p(1..2). &sum { x : p(X) } = 2.", // fact conditions
+                               "{ p(1..2) }. :- not p(1). :- not p(2). &sum { x : p(X) } = 2.",
+                               "p(1..2). &sum { x : p(1;2) } = 2.",          // pools
+                               "p(1..2). &sum { x : p(1..2) } = 2.",         // intervals
+                               "p(1,1). p(2,1). &sum { Y*x : p(_,Y) } = 2.", // anonymous variables
+                               "p(1..2). a. &sum { x : p(X) } = 2 :- a.",
+                               "#const n=1. p(1..2). &sum { x : p(n); x : p(2) } = 2.", // constants
+                               "p(\"a1\";\"a2\"). &sum { x : p(f\"a{(1;2)}\") } = 2.",  // format strings
+                               "p(\"a1\"). &sum { x : p(f\"a{1}\"); x } = 2.", "&nsum { x; x } = 2.");
+    CAPTURE(prg);
+    theory.rewrite(lib, ctl, std::string{prg} + "\n");
+    ctl.ground();
+    theory.prepare(ctl);
+    auto result = solve(ctl);
+    REQUIRE(result.size() == 1);
+    REQUIRE(result.front().first == AV{{x, 1}});
+}
+
+TEST_CASE_METHOD(Fixture, "solving multiset distinct", "[clingo]") {
+    // identical elements of distinct and disjoint constraints conflict
+    auto [prg, n] = GENERATE(Catch::Generators::table<char const *, size_t>({
+        {"&distinct { x; y }.", 6},
+        {"&distinct { x; x; y }.", 0},
+        {"&distinct { x : p(1..2); y }.", 0},
+        {"&disjoint { x@1; y@1 }.", 6},
+        {"&disjoint { x@1; x@1; y@1 }.", 0},
+        {"&disjoint { x@1 : p(1;2); y@1 }.", 0},
+    }));
+    CAPTURE(prg);
+    theory.rewrite(lib, ctl, std::string{"p(1..2). &dom { 0..2 } = x. &dom { 0..2 } = y.\n"} + prg + "\n");
+    ctl.ground();
+    theory.prepare(ctl);
+    REQUIRE(solve(ctl).size() == n);
+}
+
+TEST_CASE_METHOD(Fixture, "solving multiset objective", "[clingo]") {
+    auto x = Function(lib, "x");
+    auto y = Function(lib, "y");
+    // identical objective directives count separately, so the cost is 4*x+3*y
+    // (and not 2*x+3*y)
+    auto opt = GENERATE("0", "1");
+    CAPTURE(opt);
+    cfg["clingcon.translate_opt"] = opt;
+    theory.rewrite(lib, ctl,
+                   "&dom { 0..1 } = x. &dom { 0..1 } = y. &sum { x; y } >= 1.\n"
+                   "&minimize { 3*y }.\n"
+                   "#program p(k).\n"
+                   "&minimize { 2*x }.\n");
+    SECTION("directives") {
+        theory.rewrite(lib, ctl, "#program base. &minimize { 2*x }.\n");
+        ctl.ground({{"base", {}}, {"p", {Clingo::Number(1)}}});
+    }
+    SECTION("program parts") {
+        ctl.ground({{"base", {}}, {"p", {Clingo::Number(1)}}, {"p", {Clingo::Number(2)}}});
+    }
+    theory.prepare(ctl);
+    // the last model of an optimization run is optimal
+    auto result = solve(ctl, true);
+    REQUIRE(result.size() == 1);
+    REQUIRE(result.front().first == AV{{x, 0}, {y, 1}});
 }
 
 TEST_CASE_METHOD(Fixture, "solving symbols", "[clingo]") {
