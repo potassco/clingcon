@@ -23,7 +23,7 @@ import sys
 from typing import Sequence
 
 from clingo.app import App, AppOptions, clingo_main
-from clingo.control import Control, ControlMode
+from clingo.control import Control
 from clingo.core import Library
 from clingo.script import enable_python
 from clingo.theory import Theory
@@ -38,17 +38,11 @@ class ClingconApp(App):
         super().__init__(theory.name, f"{major}.{minor}.{revision}", theory.commit_hash)
         self._lib = lib
         self._theory = theory
-        globals()["THEORY"] = theory
 
     def main(self, control: Control, files: Sequence[str]) -> None:
         self._theory.register(control)
         self._theory.rewrite_files(self._lib, control, files)
-        if control.mode != ControlMode.Solve or "main" in globals():
-            control.main()
-        else:
-            control.ground()
-            self._theory.prepare(control)
-            control.solve(on_model=self._theory.on_model, on_stats=self._theory.on_stats)
+        control.main(self._theory)
 
     def register_options(self, options: AppOptions) -> None:
         self._theory.register_options(options)

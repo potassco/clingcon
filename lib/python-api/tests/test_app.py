@@ -55,6 +55,56 @@ def test_unsat():
     assert json.loads(res.stdout)["Result"] == "UNSATISFIABLE"
 
 
+INCMODE = """\
+#include <incmode>.
+&sum { x(0) } = 0.
+#program step(t).
+&sum { x(t); -x(t-1) } <= 2.
+#program check(t).
+&sum { x(t) } = 5 :- query(t).
+"""
+
+
+def test_incmode():
+    """
+    Test incremental solving.
+    """
+    res = run_app("--outf=2", program=INCMODE)
+    assert res.returncode == 10, res.stderr
+    calls = json.loads(res.stdout)["Call"]
+    assert len(calls) == 4
+    assert "__csp(x(3),5)" in calls[-1]["Witnesses"][-1]["Value"]
+
+
+MAIN = """\
+#script (python)
+def main(lib, ctl):
+    ctl.ground()
+    ctl.solve()
+    ctl.ground([("step", [])])
+    ctl.solve()
+#end.
+{ a }.
+&sum { x } <= 12 :- a.
+&sum { x } <= 8 :- not a.
+&maximize { x }.
+#program step.
+&sum { x } <= 9.
+"""
+
+
+def test_main():
+    """
+    Test optimization with a main function solving multiple times.
+    """
+    res = run_app("--outf=2", "0", program=MAIN)
+    assert res.returncode == 30, res.stderr
+    calls = json.loads(res.stdout)["Call"]
+    values = [call["Witnesses"][-1]["Value"] for call in calls]
+    assert "__csp(x,12)" in values[0]
+    assert "__csp(x,9)" in values[1]
+
+
 def test_error():
     """
     Test passing an unknown option.

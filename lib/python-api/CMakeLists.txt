@@ -75,6 +75,24 @@ elseif(CLINGCON_INSTALL_DEFAULT)
 endif()
 
 if(CLINGCON_BUILD_TESTS)
+    # NOTE: clingo does not export its Python module; the one installed together
+    # with the library is preferred
+    execute_process(
+        COMMAND "${Python_EXECUTABLE}" "${CLINGCON_SOURCE_DIR}/cmake/python-site.py" target --prefix "${clingo_DIR}/../../.."
+        OUTPUT_VARIABLE pyclingo_dir OUTPUT_STRIP_TRAILING_WHITESPACE
+        COMMAND_ERROR_IS_FATAL ANY)
+    execute_process(
+        COMMAND "${Python_EXECUTABLE}" -c
+            "import sys; sys.path.insert(0, sys.argv[1]); import importlib.util; print(importlib.util.find_spec('clingo').origin)"
+            "${pyclingo_dir}"
+        OUTPUT_VARIABLE pyclingo_file OUTPUT_STRIP_TRAILING_WHITESPACE
+        COMMAND_ERROR_IS_FATAL ANY)
+    cmake_path(CONVERT "${pyclingo_file}" TO_CMAKE_PATH_LIST pyclingo_file NORMALIZE)
+    cmake_path(GET pyclingo_file PARENT_PATH pyclingo_dir)
+    # NOTE: the tests have to be discovered again if one of the files changes
+    set(pyclingcon_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_app.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_solve.py")
     if(WIN32)
         # NOTE: python from conda-forge with more than one element in the path fails for whatever reason
         set(python_subdir "${CMAKE_BINARY_DIR}/bin/python/")
@@ -86,18 +104,18 @@ if(CLINGCON_BUILD_TESTS)
             TARGET pyclingcon POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E make_directory "${python_subdir}"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:pyclingcon>" "${python_subdir}"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:clingo::pyclingo>" "${python_subdir}")
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${pyclingo_file}" "${python_subdir}")
         pytest_discover_tests(
             test_pyclingcon
             PYTHON_PATH_PREPEND "${python_subdir}"
             WORKING_DIRECTORY "tests"
-            DEPENDS pyclingcon)
+            DEPENDS pyclingcon ${pyclingcon_tests})
     else()
         pytest_discover_tests(
             test_pyclingcon
-            PYTHON_PATH_PREPEND "$<TARGET_FILE_DIR:pyclingcon>" "$<TARGET_FILE_DIR:clingo::pyclingo>"
+            PYTHON_PATH_PREPEND "$<TARGET_FILE_DIR:pyclingcon>" "${pyclingo_dir}"
             LIBRARY_PATH_PREPEND "$<TARGET_FILE_DIR:clingcon>" "$<TARGET_FILE_DIR:clingo::clingo>"
             WORKING_DIRECTORY "tests"
-            DEPENDS pyclingcon)
+            DEPENDS pyclingcon ${pyclingcon_tests})
     endif()
 endif()

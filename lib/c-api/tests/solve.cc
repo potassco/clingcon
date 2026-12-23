@@ -262,7 +262,7 @@ TEST_CASE_METHOD(Fixture, "solving normalize", "[clingo]") {
     ctl.ground();
     theory.prepare(ctl);
     auto result = solve(ctl);
-    REQUIRE(result == RV{{{{sym_f, 6}, {sym_a, 6}, {sym_b, 6}, {sym_c, 7}, {sym_d, 6}, {sym_e, 5}}, {}}});
+    REQUIRE(result == RV{{{{sym_a, 6}, {sym_b, 6}, {sym_c, 7}, {sym_d, 6}, {sym_e, 5}, {sym_f, 6}}, {}}});
 }
 
 TEST_CASE_METHOD(Fixture, "solving empty", "[clingo]") {

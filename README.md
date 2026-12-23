@@ -28,6 +28,31 @@ Binary packages can be installed using on of the following package managers:
     cmake --build build/release --target install
     clingcon --version
 
+## Python scripts and incremental solving
+
+If *clingo* has been built with Python support, programs can contain
+`#script (python)` blocks. Functions defined there can be called during
+grounding and a `main` function can be used to control grounding and solving.
+For example, the following program is solved twice:
+
+    #script (python)
+    def main(lib, ctl):
+        ctl.ground()
+        ctl.solve()
+        ctl.ground([("step", [])])
+        ctl.solve()
+    #end.
+
+    &sum { x } <= 10.
+    &maximize { x }.
+
+    #program step.
+    &sum { x } <= 5.
+
+The theory is prepared and receives models and statistics automatically. The
+incremental mode (`#include <incmode>.`) is supported, too. The `pyclingcon`
+command of the Python package works like `clingcon` and always supports scripts.
+
 ## Development
 
 The Makefile is meant for development. It is also possible to create a compile

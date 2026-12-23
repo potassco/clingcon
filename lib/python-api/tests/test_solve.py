@@ -37,7 +37,7 @@ def test_solve():
     ctl.solve(on_model=on_model)
 
     assert models == [
-        (["__csp(x,0)", "__csp(y,1)", "a", "b", "c"], [("x", 0), ("y", 1)])
+        (["a", "b", "c", "__csp(x,0)", "__csp(y,1)"], [("x", 0), ("y", 1)])
     ]
 
     gc.collect()

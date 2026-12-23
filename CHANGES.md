@@ -1,5 +1,12 @@
 # Changes
 
+## clingcon 5.3.0
+
+- update to clingo 6
+- count each element of a theory atom and each of its ground instances (multiset semantics)
+- add support for Python scripts to the `clingcon` application (replaces option `--enable-python`)
+- add support for incremental solving and `main` functions in scripts
+
 ## clingcon 5.2.1
 
 - add option `--enable-python`

@@ -775,8 +775,10 @@ struct clingcon_theory {
             auto *theory = static_cast<clingcon_theory *>(self);
             uint64_t root = 0;
             handle_error(clingo_stats_root(stats, &root));
-            auto cpp_stats = Clingo::Stats{stats, root};
-            theory->propagator.on_statistics(cpp_stats["user_step"], cpp_stats["user_accu"]);
+            // NOTE: the maps do not necessarily exist yet
+            auto map = Clingo::Stats{stats, root}.map();
+            theory->propagator.on_statistics(map.insert(Clingo::stats_step_root(), Clingo::StatsType::map),
+                                             map.insert(Clingo::stats_accu_root(), Clingo::StatsType::map));
         }
         CLINGO_CATCH;
     }
@@ -799,6 +801,7 @@ extern "C" auto clingcon_create(clingo_lib_t *lib, clingo_theory_t *theory) -> b
             clingcon_theory::register_,
             clingcon_theory::rewrite_ast,
             clingcon_theory::prepare,
+            nullptr, // no custom search
             clingcon_theory::register_options,
             clingcon_theory::validate_options,
             clingcon_theory::on_model,

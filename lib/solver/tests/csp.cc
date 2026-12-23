@@ -238,7 +238,7 @@ TEST_CASE_METHOD(Fixture, "sum", "[solving]") {
         REQUIRE(solve("&sum { 1 : X=(1;2;3) } = x.") == S({"x=3"}));
         REQUIRE(solve("&sum { 1 : 1=(X;Y;Z) } = x.") == S({"x=3"}));
         REQUIRE(solve("&sum { v(X) } = X :- X=1..3. &sum { v(X) : X=1..2; v(X) : X=2..3 } = x.") ==
-                S({"v(1)=1 v(2)=2 v(3)=3 x=8"}));
+                S({"x=8 v(1)=1 v(2)=2 v(3)=3"}));
     }
     SECTION("string") {
         auto ctl = Clingo::Control{lib, {"100"}};
