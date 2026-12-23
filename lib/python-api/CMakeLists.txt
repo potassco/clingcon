@@ -25,70 +25,86 @@ set_target_properties(pyclingcon PROPERTIES
     OUTPUT_NAME "clingcon"
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON)
-target_link_libraries(pyclingcon PRIVATE clingcon)
-if(CLINGCON_USE_VERSION_SCRIPT AND UNIX AND NOT APPLE)
-    set_target_properties(pyclingcon PROPERTIES LINK_FLAGS "-Wl,--version-script='${CMAKE_SOURCE_DIR}/cmake/pyclingcon.map'")
-endif()
+target_link_libraries(pyclingcon PRIVATE clingcon clingo::clingo-cxx-api)
+potassco_version_script(pyclingcon "${CLINGCON_SOURCE_DIR}/cmake/pyclingcon.map")
 if(WIN32)
     # rely on CMake for linking instead of the pragma in pyconfig.h (Python 3.14+)
     target_compile_definitions(pyclingcon PRIVATE Py_NO_LINK_LIB)
 endif()
 
-if(CLINGCON_INSTALL_WHEEL)
-    install(TARGETS pyclingcon
-        RUNTIME DESTINATION "."
-        LIBRARY DESTINATION ".")
-    if(CLINGCON_BUILD_SHARED AND UNIX AND NOT APPLE)
-        set_target_properties(pyclingcon
-            PROPERTIES INSTALL_RPATH "$ORIGIN"
-            BUILD_WITH_INSTALL_RPATH TRUE)
-    endif()
-elseif(CLINGCON_INSTALL_DEFAULT)
-    if(PYCLINGCON_INSTALL_DIR STREQUAL "")
-        if(PYCLINGCON_INSTALL STREQUAL "user")
-            execute_process(
-                COMMAND "${Python_EXECUTABLE}" "${CLINGCON_SOURCE_DIR}/cmake/python-site.py" target --user
-                OUTPUT_VARIABLE _python_install_dir OUTPUT_STRIP_TRAILING_WHITESPACE)
-        elseif(PYCLINGCON_INSTALL STREQUAL "prefix")
-            execute_process(
-                COMMAND "${Python_EXECUTABLE}" "${CLINGCON_SOURCE_DIR}/cmake/python-site.py" target --prefix "${CMAKE_INSTALL_PREFIX}"
-                OUTPUT_VARIABLE _python_install_dir OUTPUT_STRIP_TRAILING_WHITESPACE)
-        else()
-            execute_process(
-                COMMAND "${Python_EXECUTABLE}" "${CLINGCON_SOURCE_DIR}/cmake/python-site.py" target
-                OUTPUT_VARIABLE _python_install_dir OUTPUT_STRIP_TRAILING_WHITESPACE)
+if(DEFINED SKBUILD)
+    install(TARGETS pyclingcon LIBRARY DESTINATION ".")
+    if(CLINGCON_BUILD_SHARED)
+        if(APPLE)
+            set_target_properties(pyclingcon PROPERTIES
+                INSTALL_NAME_DIR "@loader_path")
+        elseif(UNIX)
+            set_target_properties(pyclingcon
+                PROPERTIES INSTALL_RPATH "$ORIGIN"
+                BUILD_WITH_INSTALL_RPATH TRUE)
         endif()
-        file(TO_CMAKE_PATH "${_python_install_dir}" python_install_dir)
-    else()
-        file(TO_CMAKE_PATH "${PYCLINGCON_INSTALL_DIR}" python_install_dir)
     endif()
+elseif(CLINGCON_INSTALL)
+    set(python_install_dir "${PYCLINGCON_INSTALL_DIR}")
+    if(python_install_dir STREQUAL "")
+        set(site_args)
+        if(PYCLINGCON_INSTALL STREQUAL "user")
+            set(site_args --user)
+        elseif(PYCLINGCON_INSTALL STREQUAL "prefix")
+            set(site_args --prefix "${CMAKE_INSTALL_PREFIX}")
+        endif()
+        execute_process(
+            COMMAND "${Python_EXECUTABLE}" "${CLINGCON_SOURCE_DIR}/cmake/python-site.py" ${site_args}
+            OUTPUT_VARIABLE python_install_dir
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            COMMAND_ERROR_IS_FATAL ANY)
+    endif()
+    file(TO_CMAKE_PATH "${python_install_dir}" python_install_dir)
+    cmake_path(ABSOLUTE_PATH python_install_dir BASE_DIRECTORY "${CMAKE_INSTALL_PREFIX}" NORMALIZE)
     message(STATUS "Python module path: ${python_install_dir}")
+    # NOTE: relative paths keep the installation relocatable; they can only be
+    # used if the module is installed below the prefix
+    cmake_path(IS_PREFIX CMAKE_INSTALL_PREFIX "${python_install_dir}" NORMALIZE is_below_prefix)
+    set(pyclingcon_rpath "${CMAKE_INSTALL_FULL_LIBDIR}")
+    if(is_below_prefix)
+        file(RELATIVE_PATH pyclingcon_rpath "${python_install_dir}" "${CMAKE_INSTALL_FULL_LIBDIR}")
+        string(PREPEND pyclingcon_rpath "${rpath_origin}/")
+        cmake_path(RELATIVE_PATH python_install_dir BASE_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
+    endif()
+    if(rpath_origin)
+        set_target_properties(pyclingcon PROPERTIES INSTALL_RPATH "${pyclingcon_rpath}")
+    endif()
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/INSTALLER" "pip\n")
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/METADATA" "Metadata-Version: 1.1\nName: clingcon\nVersion: ${CLINGCON_VERSION}\n")
     install(
         FILES "${CMAKE_CURRENT_BINARY_DIR}/INSTALLER" "${CMAKE_CURRENT_BINARY_DIR}/METADATA"
         DESTINATION "${python_install_dir}/clingcon-${CLINGCON_VERSION}.dist-info")
-    install(
-        TARGETS pyclingcon
-        RUNTIME DESTINATION "${python_install_dir}"
-        LIBRARY DESTINATION "${python_install_dir}")
+    install(TARGETS pyclingcon LIBRARY DESTINATION "${python_install_dir}")
 endif()
 
 if(CLINGCON_BUILD_TESTS)
-    # NOTE: clingo does not export its Python module; the one installed together
-    # with the library is preferred
-    execute_process(
-        COMMAND "${Python_EXECUTABLE}" "${CLINGCON_SOURCE_DIR}/cmake/python-site.py" target --prefix "${clingo_DIR}/../../.."
-        OUTPUT_VARIABLE pyclingo_dir OUTPUT_STRIP_TRAILING_WHITESPACE
-        COMMAND_ERROR_IS_FATAL ANY)
-    execute_process(
-        COMMAND "${Python_EXECUTABLE}" -c
-            "import sys; sys.path.insert(0, sys.argv[1]); import importlib.util; print(importlib.util.find_spec('clingo').origin)"
-            "${pyclingo_dir}"
-        OUTPUT_VARIABLE pyclingo_file OUTPUT_STRIP_TRAILING_WHITESPACE
-        COMMAND_ERROR_IS_FATAL ANY)
-    cmake_path(CONVERT "${pyclingo_file}" TO_CMAKE_PATH_LIST pyclingo_file NORMALIZE)
-    cmake_path(GET pyclingo_file PARENT_PATH pyclingo_dir)
+    set(pyclingcon_depends pyclingcon)
+    if(TARGET pyclingo)
+        # clingo is part of the same project
+        set(pyclingo_file "$<TARGET_FILE:pyclingo>")
+        set(pyclingo_dir "$<TARGET_FILE_DIR:pyclingo>")
+        list(APPEND pyclingcon_depends pyclingo)
+    else()
+        # NOTE: clingo does not export its Python module; the one installed together
+        # with the library is preferred
+        execute_process(
+            COMMAND "${Python_EXECUTABLE}" "${CLINGCON_SOURCE_DIR}/cmake/python-site.py" --prefix "${clingo_DIR}/../../.."
+            OUTPUT_VARIABLE pyclingo_dir OUTPUT_STRIP_TRAILING_WHITESPACE
+            COMMAND_ERROR_IS_FATAL ANY)
+        execute_process(
+            COMMAND "${Python_EXECUTABLE}" -c
+                "import sys; sys.path.insert(0, sys.argv[1]); import importlib.util; print(importlib.util.find_spec('clingo').origin)"
+                "${pyclingo_dir}"
+            OUTPUT_VARIABLE pyclingo_file OUTPUT_STRIP_TRAILING_WHITESPACE
+            COMMAND_ERROR_IS_FATAL ANY)
+        cmake_path(CONVERT "${pyclingo_file}" TO_CMAKE_PATH_LIST pyclingo_file NORMALIZE)
+        cmake_path(GET pyclingo_file PARENT_PATH pyclingo_dir)
+    endif()
     # NOTE: the tests have to be discovered again if one of the files changes
     set(pyclingcon_tests
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_app.py"
@@ -100,6 +116,9 @@ if(CLINGCON_BUILD_TESTS)
         if(is_multi_config)
             set(python_subdir "${python_subdir}$<CONFIG>/")
         endif()
+        if(TARGET pyclingo)
+            add_dependencies(pyclingcon pyclingo)
+        endif()
         add_custom_command(
             TARGET pyclingcon POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E make_directory "${python_subdir}"
@@ -109,13 +128,13 @@ if(CLINGCON_BUILD_TESTS)
             test_pyclingcon
             PYTHON_PATH_PREPEND "${python_subdir}"
             WORKING_DIRECTORY "tests"
-            DEPENDS pyclingcon ${pyclingcon_tests})
+            DEPENDS ${pyclingcon_depends} ${pyclingcon_tests})
     else()
         pytest_discover_tests(
             test_pyclingcon
             PYTHON_PATH_PREPEND "$<TARGET_FILE_DIR:pyclingcon>" "${pyclingo_dir}"
             LIBRARY_PATH_PREPEND "$<TARGET_FILE_DIR:clingcon>" "$<TARGET_FILE_DIR:clingo::clingo>"
             WORKING_DIRECTORY "tests"
-            DEPENDS pyclingcon ${pyclingcon_tests})
+            DEPENDS ${pyclingcon_depends} ${pyclingcon_tests})
     endif()
 endif()

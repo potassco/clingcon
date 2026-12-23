@@ -3,10 +3,9 @@ find_package(Git QUIET)
 # Set common properties of the given targets and register them for installation.
 #
 # The outputs go to the bin and lib directories of the build tree (or the given
-# SUBDIR of them). Targets of TYPE default are installed if
-# <PROJECT_NAME>_INSTALL_DEFAULT is set and targets of TYPE extra if
-# <PROJECT_NAME>_INSTALL_EXTRA is set; both are added to the export set
-# <project-name>-targets.
+# SUBDIR of them). If <PROJECT_NAME>_INSTALL is set, targets of TYPE default are
+# installed and added to the export set <project-name>-targets. The same holds
+# for targets of TYPE extra unless <PROJECT_NAME>_BUILD_SHARED is set.
 function(potassco_target_properties)
     set(options)
     set(single_values FOLDER TYPE SUBDIR)
@@ -22,12 +21,6 @@ function(potassco_target_properties)
         set(library_subdir "lib/${arg_SUBDIR}")
     endif()
 
-    get_property(is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
-    if(is_multi_config)
-        set(binary_subdir "${binary_subdir}/$<CONFIG>")
-        set(library_subdir "${library_subdir}/$<CONFIG>")
-    endif()
-
     if(arg_FOLDER)
         set_target_properties(${arg_TARGETS} PROPERTIES
             FOLDER "${arg_FOLDER}"
@@ -38,15 +31,25 @@ function(potassco_target_properties)
             PDB_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/${binary_subdir}")
     endif()
 
-    if((arg_TYPE STREQUAL "extra" AND ${PROJECT_NAME}_INSTALL_EXTRA) OR
-       (arg_TYPE STREQUAL "default" AND ${PROJECT_NAME}_INSTALL_DEFAULT))
+    if(${PROJECT_NAME}_INSTALL AND (arg_TYPE STREQUAL "default" OR
+       (arg_TYPE STREQUAL "extra" AND NOT ${PROJECT_NAME}_BUILD_SHARED)))
         install(
             TARGETS ${arg_TARGETS}
             EXPORT ${project_lower}-targets
             RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
             LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-            INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    endif()
+endfunction()
+
+# Restrict the symbols exported by the given target using a version script.
+#
+# The script is only used if <PROJECT_NAME>_USE_VERSION_SCRIPT is set and the
+# platform supports it. The path of the script must be absolute.
+function(potassco_version_script target script)
+    if(${PROJECT_NAME}_USE_VERSION_SCRIPT AND UNIX AND NOT APPLE)
+        target_link_options(${target} PRIVATE "LINKER:--version-script=${script}")
+        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${script}")
     endif()
 endfunction()
 
@@ -115,41 +118,34 @@ function(potassco_git_hash name)
         "${name_upper}_GIT_HASH"
     )
 
-    file(MAKE_DIRECTORY "${header_directory}")
+    # NOTE: the header is only written if its content changes
+    set(git_hash "")
     if(DEFINED ${git_hash_var} AND NOT "${${git_hash_var}}" STREQUAL "")
-        file(WRITE "${header_file}"
-"#pragma once
-
-#define ${git_hash_var} \"${${git_hash_var}}\"
-")
+        set(git_hash "${${git_hash_var}}")
     elseif(EXISTS "${git_hash_file}")
-        file(READ "${git_hash_file}" git_hash_from_file)
-        string(STRIP "${git_hash_from_file}" git_hash_from_file)
-        if(NOT "${git_hash_from_file}" STREQUAL "")
-            file(WRITE "${header_file}"
-"#pragma once
-
-#define ${git_hash_var} \"${git_hash_from_file}\"
-")
-        else()
-            file(WRITE "${header_file}" "#pragma once\n")
-        endif()
+        file(READ "${git_hash_file}" git_hash)
+        string(STRIP "${git_hash}" git_hash)
     elseif(GIT_FOUND AND EXISTS "${PROJECT_SOURCE_DIR}/.git")
+        file(MAKE_DIRECTORY "${header_directory}")
         add_custom_target("${target}_git_hash" ALL
             COMMAND "${CMAKE_COMMAND}"
                 "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
                 "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
                 "-DOUTPUT_FILE=${header_file}"
                 "-DNAME=${git_hash_var}"
-                -P "${PROJECT_SOURCE_DIR}/cmake/write-git-hash.cmake"
+                -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/write-git-hash.cmake"
             BYPRODUCTS
                 "${header_file}"
             VERBATIM)
 
         add_dependencies("${target}" "${target}_git_hash")
-
-    else()
-        file(WRITE "${header_file}" "#pragma once\n")
+    endif()
+    if(NOT TARGET "${target}_git_hash")
+        set(contents "#pragma once\n")
+        if(NOT git_hash STREQUAL "")
+            string(APPEND contents "\n#define ${git_hash_var} \"${git_hash}\"\n")
+        endif()
+        file(CONFIGURE OUTPUT "${header_file}" CONTENT "${contents}" @ONLY)
     endif()
 
     target_sources("${target}" INTERFACE "${header_file}")

@@ -32,6 +32,7 @@ endif()
 potassco_git_hash(clingcon)
 
 add_library(clingcon ${lib_type})
+add_library(clingcon::clingcon ALIAS clingcon)
 potassco_target_properties(TARGETS clingcon FOLDER "lib" TYPE default)
 potassco_check_headers(TARGET clingcon HEADERS ${header})
 target_sources(clingcon PRIVATE ${header} ${source})
@@ -40,17 +41,15 @@ target_include_directories(clingcon PUBLIC
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 target_link_libraries(clingcon PUBLIC clingo::clingo PRIVATE $<BUILD_INTERFACE:clingcon-hash> clingcon-solver)
 if(CLINGCON_USE_VISIBILITY)
-    target_compile_definitions(clingcon PRIVATE "$<BUILD_INTERFACE:CLINGCON_BUILD_LIBRARY>")
+    target_compile_definitions(clingcon PRIVATE CLINGCON_BUILD_LIBRARY)
 else()
     target_compile_definitions(clingcon PUBLIC CLINGCON_NO_VISIBILITY)
 endif()
-if(CLINGCON_USE_VERSION_SCRIPT AND UNIX AND NOT APPLE)
-    set_target_properties(clingcon PROPERTIES LINK_FLAGS "-Wl,--version-script='${CMAKE_SOURCE_DIR}/cmake/clingcon.map'")
-endif()
+potassco_version_script(clingcon "${CLINGCON_SOURCE_DIR}/cmake/clingcon.map")
 
-if(CLINGCON_INSTALL_DEFAULT)
+if(CLINGCON_INSTALL)
     install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} FILES_MATCHING PATTERN "*.h")
-elseif(CLINGCON_INSTALL_WHEEL AND CLINGCON_BUILD_SHARED)
+elseif(DEFINED SKBUILD AND CLINGCON_BUILD_SHARED)
     install(
         TARGETS clingcon
         RUNTIME DESTINATION "."
@@ -97,7 +96,7 @@ if(CLINGCON_BUILD_TESTS)
     potassco_target_properties(TARGETS clingcon_t FOLDER "lib")
     target_sources(clingcon_t PRIVATE ${header} ${source})
     target_link_libraries(clingcon_t PUBLIC clingcon-solver_t PRIVATE clingcon-hash)
-    target_include_directories(clingcon_t PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
+    target_include_directories(clingcon_t PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_compile_definitions(clingcon_t PUBLIC CLINGCON_NO_VISIBILITY)
 
     add_executable(test_clingcon)

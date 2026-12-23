@@ -9,13 +9,17 @@ set(source
 
 add_executable(clingcon-app)
 target_sources(clingcon-app PRIVATE ${source})
+if(MSVC)
+    # NOTE: command line arguments are only UTF-8 encoded with this manifest
+    target_sources(clingcon-app PRIVATE clingcon.manifest)
+endif()
 potassco_target_properties(TARGETS clingcon-app FOLDER exe)
-if(CLINGCON_INSTALL_DEFAULT)
+if(CLINGCON_INSTALL)
     # NOTE: the application is not exported because it is not necessarily
     # installed together with the library
     install(TARGETS clingcon-app RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 endif()
-target_link_libraries(clingcon-app PRIVATE clingcon)
+target_link_libraries(clingcon-app PRIVATE clingcon clingo::clingo-cxx-api)
 set_target_properties(clingcon-app PROPERTIES OUTPUT_NAME clingcon)
 
 # NOTE: only available if clingo has been built with Python support

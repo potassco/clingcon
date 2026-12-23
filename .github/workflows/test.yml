@@ -53,6 +53,7 @@ jobs:
       - name: Build
         run: |
           cmake --build build --config Release
+          cmake --build build --config Release --target check-headers
 
       - name: Test
         run: |
