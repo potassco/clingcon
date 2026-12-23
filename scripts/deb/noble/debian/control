@@ -27,7 +27,7 @@ Description: The shared library for the clingcon package
 Package: libclingcon-dev
 Section: libdevel
 Architecture: any
-Depends: ${misc:Depends}, libclingo-dev, python3-clingcon, clingcon, libclingcon (= ${binary:Version})
+Depends: ${misc:Depends}, libclingo-dev, libclingcon (= ${binary:Version})
 Description: The development files for the clingcon package
 
 Package: python3-clingcon
