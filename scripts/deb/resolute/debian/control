@@ -11,7 +11,7 @@ Vcs-Git: https://github.com/potassco/clingcon.git
 Package: clingcon
 Architecture: any
 Section: devel
-Depends: ${shlibs:Depends}, ${misc:Depends}, libclingcon (= ${binary:Version})
+Depends: ${shlibs:Depends}, ${misc:Depends}, libclingo-python, libclingcon (= ${binary:Version})
 Description: A solver for logic programs with finite domain constraints
  Clingcon is an extension of the clingo Answer Set Programming (ASP) system
  that integrates finite domain constraint solving. It enables modeling and
@@ -21,7 +21,7 @@ Description: A solver for logic programs with finite domain constraints
 Package: libclingcon
 Section: libs
 Architecture: any
-Depends: ${shlibs:Depends}, ${misc:Depends}
+Depends: ${shlibs:Depends}, ${misc:Depends}, libclingo
 Description: The shared library for the clingcon package
 
 Package: libclingcon-dev

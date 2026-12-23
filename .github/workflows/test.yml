@@ -61,5 +61,4 @@ jobs:
       - name: Install
         run: |
           cmake --install build --config Release
-          clingcon --version
-          python -c 'import clingcon; clingcon._pyclingcon()' --version
+          python scripts/conda/run_test.py

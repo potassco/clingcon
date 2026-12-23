@@ -9,7 +9,12 @@ set(source
 
 add_executable(clingcon-app)
 target_sources(clingcon-app PRIVATE ${source})
-potassco_target_properties(TARGETS clingcon-app FOLDER "exe" TYPE default)
+potassco_target_properties(TARGETS clingcon-app FOLDER exe)
+if(CLINGCON_INSTALL_DEFAULT)
+    # NOTE: the application is not exported because it is not necessarily
+    # installed together with the library
+    install(TARGETS clingcon-app RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+endif()
 target_link_libraries(clingcon-app PRIVATE clingcon)
 set_target_properties(clingcon-app PROPERTIES OUTPUT_NAME clingcon)
 

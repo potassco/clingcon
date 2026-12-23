@@ -2,12 +2,21 @@
 {% set version = environ.get('VERSION_NUMBER', '1.0.0') %}
 {% set build = environ.get('BUILD_NUMBER', '0') %}
 
+# NOTE: The package is split like the one of clingo because packages for all
+# Python versions must not contain native programs:
+# - libclingcon has the library and its headers,
+# - python-clingcon has the Python module, which uses the stable ABI, and
+# - clingcon has the application, which loads Python on demand.
+
 package:
-  name: {{ name }}
+  name: {{ name }}-split
   version: {{ version }}
 
 source:
   path: ../..
+
+build:
+  number: {{ build }}
 
 requirements:
   build:
@@ -18,19 +27,92 @@ requirements:
   host:
   - pytest
   - python
-  - clingo >=6
-  # the exact pin on clingo comes from the run_exports of clingo
-  run:
-  - python
-  - clingo >=6
+  - libpython
+  - libclingo >=6
+  - python-clingo >=6
 
-build:
-  number: {{ build }}
+outputs:
+  - name: libclingcon
+    build:
+      run_exports:
+      - {{ pin_subpackage('libclingcon', max_pin='x.x') }}
+    files:
+      - include/clingcon.h  # [unix]
+      - lib/cmake/clingcon  # [unix]
+      - lib/libclingcon.so  # [linux]
+      - lib/libclingcon.dylib  # [osx]
+      - Library/include/clingcon.h  # [win]
+      - Library/lib/cmake/clingcon  # [win]
+      - Library/lib/clingcon.lib  # [win]
+      - Library/bin/clingcon.dll  # [win]
+    requirements:
+      build:
+      - {{ compiler('c') }}
+      - {{ compiler('cxx') }}
+      # the pin on libclingo comes from its run_exports
+      host:
+      - libclingo >=6
+      # NOTE: older clingcon packages contain the library
+      run_constrained:
+      - clingcon {{ version }} app_*
+    test:
+      requires:
+      - cmake
+      - ninja
+      files:
+      - test_libclingcon/CMakeLists.txt
+      commands:
+      - cmake -G Ninja -S test_libclingcon -B build
 
-test:
-  commands:
-  - clingcon --version
-  - python -c "import clingcon; clingcon._pyclingcon()" --version
+  - name: python-clingcon
+    build:
+      python_version_independent: true
+      string: abi3_h{{ PKG_HASH }}_{{ build }}
+    # NOTE: on Windows, the backslashes in the variable below are escaped and
+    # have to be quoted
+    files:
+      - "{{ SP_DIR }}/clingcon.abi3.so"  # [unix]
+      - "{{ SP_DIR }}/clingcon.pyd"  # [win]
+      - "{{ SP_DIR }}/clingcon-*.dist-info/*"
+    requirements:
+      build:
+      - {{ compiler('c') }}
+      - {{ compiler('cxx') }}
+      host:
+      - python
+      - libclingo >=6
+      run:
+      - {{ pin_subpackage('libclingcon', exact=True) }}
+      - python-clingo >=6
+      - python >=3.12
+      - _python_abi3_support 1.*
+      run_constrained:
+      - clingcon {{ version }} app_*
+    test:
+      commands:
+      - python -c "import clingcon; clingcon._pyclingcon()" --version
+
+  - name: clingcon
+    build:
+      string: app_h{{ PKG_HASH }}_{{ build }}
+    files:
+      - bin/clingcon  # [unix]
+      - Library/bin/clingcon.exe  # [win]
+    requirements:
+      build:
+      - {{ compiler('c') }}
+      - {{ compiler('cxx') }}
+      host:
+      - libclingo >=6
+      # NOTE: python-clingo and libpython are needed to run scripts
+      run:
+      - {{ pin_subpackage('libclingcon', exact=True) }}
+      - {{ pin_subpackage('python-clingcon', exact=True) }}
+      - python-clingo >=6
+      - python >=3.12
+      - libpython
+    test:
+      script: run_test.py
 
 about:
   home: https://potassco.org/
