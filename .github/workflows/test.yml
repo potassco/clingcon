@@ -57,7 +57,7 @@ jobs:
 
       - name: Test
         run: |
-          ctest --test-dir build -C Release --output-on-failure
+          ctest --test-dir build -C Release --output-on-failure --timeout 120
 
       - name: Install
         run: |
