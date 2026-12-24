@@ -365,6 +365,11 @@ TEST_CASE_METHOD(Fixture, "conditional sum", "[solving]") {
                 S({"a x=0", "a x=1", "a x=2", "x=0", "x=1", "x=2", "x=3"}));
         REQUIRE(solve("{a}. &sum{ x : a } = -3.", -5, 5) == S({"a x=-3"}));
     }
+    SECTION("negative bounds") {
+        REQUIRE(solve("{a}. &dom{-2..2}=x. &sum{ x : a } <= 1.") ==
+                S({"a x=-1", "a x=-2", "a x=0", "a x=1", "x=-1", "x=-2", "x=0", "x=1", "x=2"}));
+        REQUIRE(solve("{a}. &dom{-2..2}=x. &minimize{ x : a }.") == S({"a x=-2"}));
+    }
     SECTION("multiple elements") {
         REQUIRE(solve("{a}. {b}. &dom{0..5}=x. &dom{0..5}=y. "
                       "&sum{ x:a; y:b } = 5. :- not a. :- not b.") ==

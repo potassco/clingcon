@@ -656,8 +656,10 @@ auto Solver::simplify(AbstractClauseCreator &cc, bool check_state) -> bool {
             return false;
         }
 
+        // Note: Facts can be pending even if the trail did not change because
+        // there are no clauses for values that did not have a literal before.
         auto trail_offset = trail.size();
-        if (trail_offset_ == trail_offset && todo_.empty()) {
+        if (trail_offset_ == trail_offset && todo_.empty() && factmap_.empty()) {
             return true;
         }
 
