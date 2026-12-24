@@ -18,7 +18,10 @@ set(header
 # [[[source: src
 set(ide_source_group "Source Files")
 set(source-group
-    "src/constraints.cc"
+    "src/disjoint.cc"
+    "src/distinct.cc"
+    "src/linear.cc"
+    "src/nonlinear.cc"
     "src/parsing.cc"
     "src/propagator.cc"
     "src/solver.cc")

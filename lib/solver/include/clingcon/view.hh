@@ -137,6 +137,19 @@ template <class F> auto with_view(VarState &vs, val_t co, F &&f) -> decltype(aut
     return std::forward<F>(f)(View<true>{vs}, -static_cast<sum_t>(co));
 }
 
+//! Calculate the lower and upper bound of a linear term.
+template <class T> [[nodiscard]] auto calculate_bounds(Solver &solver, T const &elements) -> std::pair<sum_t, sum_t> {
+    sum_t lower = 0;
+    sum_t upper = 0;
+    for (auto [co, var] : elements) {
+        with_view(solver.var_state(var), co, [&](auto view, sum_t co) -> void {
+            lower += co * view.lower();
+            upper += co * view.upper();
+        });
+    }
+    return {lower, upper};
+}
+
 } // namespace Clingcon
 
 #endif // CLINGCON_VIEW_H
