@@ -897,7 +897,7 @@ class DistinctConstraintState final : public AbstractConstraintState {
 
                     if (a == TRUE_LIT) {
                         lit = b;
-                    } else if (b == -TRUE_LIT) {
+                    } else if (b == TRUE_LIT) {
                         lit = a;
                     } else {
                         lit = cc.add_literal();
