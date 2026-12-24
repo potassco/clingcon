@@ -368,4 +368,12 @@ TEST_CASE_METHOD(Fixture, "optimize") {
                       "#program next. "
                       "&sum { x } >= 5.",
                       {{"base", {}}, {"next", {}}}) == O({-3, 5}));
+    // constants are kept in later steps
+    REQUIRE(solve_opt("#program base. "
+                      "&dom {0..3} = x. "
+                      "&minimize { x+2 }. "
+                      "#program step(t). "
+                      "&sum { x } >= t. "
+                      "&minimize { 10 }. ",
+                      {{"base", {}}, {"step", {Clingo::Number(1)}}, {"step", {Clingo::Number(2)}}}) == O({2, 13, 24}));
 }
