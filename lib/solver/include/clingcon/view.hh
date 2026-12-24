@@ -27,6 +27,8 @@
 
 #include <clingcon/solver.hh>
 
+#include <algorithm>
+
 //! @file clingcon/view.hh
 //! This module provides views on integer variables to handle positive and
 //! negative coefficients uniformly.
@@ -142,10 +144,11 @@ template <class T> [[nodiscard]] auto calculate_bounds(Solver &solver, T const &
     sum_t lower = 0;
     sum_t upper = 0;
     for (auto [co, var] : elements) {
-        with_view(solver.var_state(var), co, [&](auto view, sum_t co) -> void {
-            lower += co * view.lower();
-            upper += co * view.upper();
-        });
+        auto const &vs = solver.var_state(var);
+        auto [min, max] =
+            std::minmax({static_cast<sum_t>(co) * vs.lower_bound(), static_cast<sum_t>(co) * vs.upper_bound()});
+        lower += min;
+        upper += max;
     }
     return {lower, upper};
 }

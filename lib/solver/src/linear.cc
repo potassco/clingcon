@@ -54,28 +54,10 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         for (auto [co, var] : constraint_) {
             solver.add_var_watch(var, co, *this);
         }
-        std::tie(lower_bound_, upper_bound_) = calculate_bounds(solver, constraint_);
     }
 
-    void undo(val_t i, val_t diff) override {
-        sum_t x = static_cast<sum_t>(i) * diff;
-        if (x > 0) {
-            lower_bound_ -= x;
-        } else {
-            upper_bound_ -= x;
-        }
-    }
-
-    [[nodiscard]] auto update(val_t i, val_t diff) -> bool override {
-        sum_t x = static_cast<sum_t>(i) * diff;
-        assert(x != 0);
-        if (x < 0) {
-            upper_bound_ += x;
-            return false;
-        }
-        lower_bound_ += x;
-        return true;
-    }
+    //! The constraint only has to be propagated if its lower bound changes.
+    [[nodiscard]] auto update(val_t i, val_t diff) -> bool override { return (i > 0) == (diff > 0); }
 
     //! This function propagates a constraint that became active because its
     //! associated literal became true or because the bound of one of its
@@ -90,7 +72,8 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     //! non-negative.
     //!
     //! The function returns False if propagation fails, True otherwise.
-    [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc, bool check_state) -> bool override {
+    [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc, [[maybe_unused]] bool check_state)
+        -> bool override {
         auto bound = get_rhs_(solver);
         if (!bound.has_value()) {
             return true;
@@ -99,18 +82,16 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         auto ass = cc.assignment();
         auto clit = constraint_.literal();
 
-        // Note: this has a noticeable cost because of the shortcuts below
-        if (check_state) {
-            check_state_(solver);
-        }
         assert(!ass.is_false(clit));
 
+        auto [lower, upper] = calculate_bounds(solver, constraint_);
+
         // skip constraints that cannot become false
-        if (upper_bound_ <= rhs) {
+        if (upper <= rhs) {
             solver.mark_inactive(*this);
             return true;
         }
-        auto slack = rhs - lower_bound_;
+        auto slack = rhs - lower;
 
         // this is necessary to correctly handle empty constraints (and do
         // propagation of false constraints)
@@ -145,9 +126,7 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     }
 
   protected:
-    T &constraint_;        // NOLINT
-    sum_t lower_bound_{0}; // NOLINT
-    sum_t upper_bound_{0}; // NOLINT
+    T &constraint_; // NOLINT
 
   private:
     //! Get the right-hand-side if there is any.
@@ -156,19 +135,6 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
             return solver.minimize_bound();
         } else {
             return constraint_.rhs();
-        }
-    }
-
-    void check_state_(Solver &solver) {
-        auto [lower, upper] = calculate_bounds(solver, constraint_);
-        if (lower != lower_bound_) {
-            throw std::logic_error("invalid lower bound");
-        }
-        if (upper != upper_bound_) {
-            throw std::logic_error("invalid upper bound");
-        }
-        if (lower > upper) {
-            throw std::logic_error("lower bound exceeds upper bound");
         }
     }
 
@@ -318,18 +284,19 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
         auto ass = cc.assignment();
 
         sum_t rhs = constraint_.rhs();
-        if (ass.is_false(constraint_.literal()) || upper_bound_ <= rhs) {
+        auto [lower_bound, upper_bound] = calculate_bounds(solver, constraint_);
+        if (ass.is_false(constraint_.literal()) || upper_bound <= rhs) {
             return Translation::remove;
         }
 
-        auto lower = rhs - lower_bound_;
-        auto upper = rhs - upper_bound_;
+        auto lower = rhs - lower_bound;
+        auto upper = rhs - upper_bound;
 
         // Note: otherwise propagation is broken
         assert(lower >= 0);
 
         // translation to weight constraints
-        if (literal_variable_ratio_(solver) <= config.weight_constraint_ratio() && weights_fit_(solver, lower)) {
+        if (literal_variable_ratio_(solver, lower) <= config.weight_constraint_ratio() && weights_fit_(solver, lower)) {
             return weight_translate_(solver, cc, lower) ? Translation::remove : Translation::conflict;
         }
         bool translate = cc.statistics().translate_clauses < config.clause_limit_total() &&
@@ -361,10 +328,10 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
 
     //! Estimate the size of the translation in terms of the number of literals
     //! necessary for the weight constraint.
-    auto literal_variable_ratio_(Solver &solver) const -> double {
+    auto literal_variable_ratio_(Solver &solver, sum_t slack) const -> double {
         sum_t n = 0;
         sum_t estimate = 0;
-        visit_ranges_(solver, constraint_.rhs() - lower_bound_, [&](auto view, sum_t, sum_t end) -> void {
+        visit_ranges_(solver, slack, [&](auto view, sum_t, sum_t end) -> void {
             if (view.lower() != view.upper()) {
                 n += 1;
             }
