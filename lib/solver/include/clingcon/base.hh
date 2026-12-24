@@ -112,7 +112,7 @@ template <class I> inline auto check_valid_value(I val) -> val_t {
         throw std::underflow_error("value too small");
     }
     if (val > MAX_VAL) {
-        throw std::underflow_error("value too large");
+        throw std::overflow_error("value too large");
     }
     return val;
 }
@@ -347,7 +347,7 @@ class AbstractClauseCreator {
 
     //! Add the given clause to the solver.
     auto add_clause(Clingo::SolverLiteralSpan clause, Clingo::ClauseFlags type = Clingo::ClauseFlags::none) -> bool {
-        return !commit_clause(clause, type) || (control_.add_clause(clause, type) && propagate());
+        return defer_clause(clause, type) || (control_.add_clause(clause, type) && propagate());
     }
 
     //! Get the assignment.
@@ -360,7 +360,10 @@ class AbstractClauseCreator {
 
   private:
     virtual auto new_literal(lit_t) -> lit_t = 0;
-    virtual auto commit_clause(Clingo::SolverLiteralSpan clause, Clingo::ClauseFlags type) -> bool = 0;
+    //! Store the clause to add it later.
+    //!
+    //! Returns false if the clause has to be added right away.
+    virtual auto defer_clause(Clingo::SolverLiteralSpan clause, Clingo::ClauseFlags type) -> bool = 0;
     virtual auto prepare_propagate() -> bool = 0;
 
     Clingo::PropagateControl &control_;
@@ -464,7 +467,7 @@ class InitClauseCreator final : public AbstractClauseCreator {
         }
         return lit;
     }
-    auto commit_clause(Clingo::SolverLiteralSpan clause, [[maybe_unused]] Clingo::ClauseFlags type) -> bool override {
+    auto defer_clause(Clingo::SolverLiteralSpan clause, [[maybe_unused]] Clingo::ClauseFlags type) -> bool override {
         assert(!intersects(type, Clingo::ClauseFlags::tag));
 
         ++stats_.num_clauses;
@@ -477,7 +480,7 @@ class InitClauseCreator final : public AbstractClauseCreator {
         }
         clauses_.emplace_back(0);
 
-        return false;
+        return true;
     }
     auto prepare_propagate() -> bool override { return commit(); }
 
@@ -501,9 +504,9 @@ class ControlClauseCreator final : public AbstractClauseCreator {
         ++stats_.literals;
         return lit;
     }
-    auto commit_clause([[maybe_unused]] Clingo::SolverLiteralSpan clause, [[maybe_unused]] Clingo::ClauseFlags type)
+    auto defer_clause([[maybe_unused]] Clingo::SolverLiteralSpan clause, [[maybe_unused]] Clingo::ClauseFlags type)
         -> bool override {
-        return true;
+        return false;
     }
     auto prepare_propagate() -> bool override { return true; }
     SolverStatistics &stats_;

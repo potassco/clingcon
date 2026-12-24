@@ -216,9 +216,9 @@ TEST_CASE("util", "[util]") { // NOLINT
         REQUIRE(safe_div(-6, 2) == -3);
         REQUIRE(safe_div(a, -1) == -a);
         REQUIRE_THROWS_AS(safe_div(b, -1), O);
-        REQUIRE_THROWS_AS(safe_div(1, 0), O);
-        REQUIRE_THROWS_AS(safe_div(0, 0), O);
-        REQUIRE_THROWS_AS(safe_div(-1, 0), U);
+        REQUIRE_THROWS_AS(safe_div(1, 0), std::runtime_error);
+        REQUIRE_THROWS_AS(safe_div(0, 0), std::runtime_error);
+        REQUIRE_THROWS_AS(safe_div(-1, 0), std::runtime_error);
 
         REQUIRE(safe_mod(3, 7) == 3);
         REQUIRE(safe_mod(-7, 2) == 1);
@@ -227,9 +227,9 @@ TEST_CASE("util", "[util]") { // NOLINT
         REQUIRE(safe_mod(-6, 2) == 0);
         REQUIRE(safe_mod(a, -1) == 0);
         REQUIRE_THROWS_AS(safe_mod(b, -1), O);
-        REQUIRE_THROWS_AS(safe_mod(1, 0), O);
-        REQUIRE_THROWS_AS(safe_mod(0, 0), O);
-        REQUIRE_THROWS_AS(safe_mod(-1, 0), U);
+        REQUIRE_THROWS_AS(safe_mod(1, 0), std::runtime_error);
+        REQUIRE_THROWS_AS(safe_mod(0, 0), std::runtime_error);
+        REQUIRE_THROWS_AS(safe_mod(-1, 0), std::runtime_error);
 
         REQUIRE(safe_pow(0, 0) == 1);
         REQUIRE(safe_pow(0, 2) == 0);

@@ -98,7 +98,7 @@ template <typename I> auto ceildiv(I n, I m) -> I {
 //! Simple timer that adds the elapsed time to the given `double` upon
 //! destruction.
 class Timer {
-    using Clock = std::chrono::high_resolution_clock;
+    using Clock = std::chrono::steady_clock;
     using Time = std::chrono::time_point<Clock>;
     using Duration = std::chrono::duration<double>;
 
@@ -151,7 +151,7 @@ template <typename T> class IntervalSet {
     //! Check if the set is empty.
     [[nodiscard]] auto empty() const -> bool { return map_.empty(); }
 
-    //! Check if the set contains in interval.
+    //! Check if the set contains an interval.
     [[nodiscard]] auto contains(T const &a, T const &b) const -> bool {
         //           v
         //   |-------|
@@ -169,7 +169,7 @@ template <typename T> class IntervalSet {
         return !(a < it->first) && !(it->second < b);
     }
 
-    //! Check if the set contains in interval.
+    //! Check if the set intersects with an interval.
     [[nodiscard]] auto intersects(T const &a, T const &b) const -> bool {
         if (b <= a) {
             return false;
@@ -277,12 +277,6 @@ template <typename T> class IntervalSet {
     std::map<T, T> map_;
 };
 
-// Some of the functions below could also be implemented using (much faster)
-// compiler specific built-ins. For more information check the following links:
-// - https://gcc.gnu.org/onlinedocs/gcc/Integer-Overflow-Builtins.html
-// -
-// https://wiki.sei.cmu.edu/confluence/display/c/INT32-C.+Ensure+that+operations+on+signed+integers+do+not+result+in+overflow
-
 //! Safely add a and b throwing an exception in case of overflow/underflow.
 template <typename Int> auto safe_add(Int a, Int b) -> Int {
     if (b > 0) {
@@ -335,7 +329,8 @@ template <typename Int> auto safe_mul(Int a, Int b) -> Int {
     return a * b;
 }
 
-//! Safely divide a and b throwing an exception in case of overflow/underflow.
+//! Safely divide a and b throwing an exception in case of overflow or if b
+//! is zero.
 //!
 //! Like in clingo, the result is rounded down.
 template <typename Int> auto safe_div(Int a, Int b) -> Int {
@@ -343,16 +338,13 @@ template <typename Int> auto safe_div(Int a, Int b) -> Int {
         throw std::overflow_error("integer overflow");
     }
     if (b == 0) {
-        if (a < 0) {
-            throw std::underflow_error("integer underflow");
-        }
-        throw std::overflow_error("integer overflow");
+        throw std::runtime_error("division by zero");
     }
     return floordiv(a, b);
 }
 
 //! Safely calculate the modulo of a and b throwing an exception in case of
-//! overflow/underflow.
+//! overflow or if b is zero.
 //!
 //! Like in clingo, the result has the same sign as b.
 template <typename Int> auto safe_mod(Int a, Int b) -> Int {
@@ -360,10 +352,7 @@ template <typename Int> auto safe_mod(Int a, Int b) -> Int {
         throw std::overflow_error("integer overflow");
     }
     if (b == 0) {
-        if (a < 0) {
-            throw std::underflow_error("integer underflow");
-        }
-        throw std::overflow_error("integer overflow");
+        throw std::runtime_error("division by zero");
     }
     auto r = a % b;
     return r != 0 && (r < 0) != (b < 0) ? r + b : r;
