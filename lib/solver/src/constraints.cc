@@ -32,6 +32,19 @@ namespace Clingcon {
 
 namespace {
 
+//! Calculate the lower and upper bound of a linear term.
+template <class T> [[nodiscard]] auto calculate_bounds(Solver &solver, T const &elements) -> std::pair<sum_t, sum_t> {
+    sum_t lower = 0;
+    sum_t upper = 0;
+    for (auto [co, var] : elements) {
+        with_view(solver.var_state(var), co, [&](auto view, sum_t co) -> void {
+            lower += co * view.lower();
+            upper += co * view.upper();
+        });
+    }
+    return {lower, upper};
+}
+
 //! Common functionality of the states of sum and minimize constraints.
 //!
 //! Both constraints have the form `sum <= rhs`. The difference is that the
@@ -57,7 +70,7 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         for (auto [co, var] : constraint_) {
             solver.add_var_watch(var, co, *this);
         }
-        std::tie(lower_bound_, upper_bound_) = calculate_bounds_(solver);
+        std::tie(lower_bound_, upper_bound_) = calculate_bounds(solver, constraint_);
     }
 
     void undo(val_t i, val_t diff) override {
@@ -206,21 +219,8 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         }
     }
 
-    //! Calculate the bounds of the sum.
-    [[nodiscard]] auto calculate_bounds_(Solver &solver) const -> std::pair<sum_t, sum_t> {
-        sum_t lower = 0;
-        sum_t upper = 0;
-        for (auto [co, var] : constraint_) {
-            with_view(solver.var_state(var), co, [&](auto view, sum_t co) -> void {
-                lower += co * view.lower();
-                upper += co * view.upper();
-            });
-        }
-        return {lower, upper};
-    }
-
     void check_state_(Solver &solver) {
-        auto [lower, upper] = calculate_bounds_(solver);
+        auto [lower, upper] = calculate_bounds(solver, constraint_);
         if (lower != lower_bound_) {
             throw std::logic_error("invalid lower bound");
         }
@@ -625,15 +625,9 @@ class DistinctConstraintState final : public AbstractConstraintState {
     using DiffVec = std::vector<DiffElement>;
 
   public:
-    explicit DistinctConstraintState(DistinctConstraint &constraint) : constraint_{constraint} {
-        assigned_.resize(constraint_.size());
-        in_dirty_.resize(constraint_.size(), false);
-        in_todo_lower_.resize(constraint_.size(), false);
-        in_todo_upper_.resize(constraint_.size(), false);
-        dirty_.reserve(constraint_.size());
-        todo_lower_.reserve(constraint_.size());
-        todo_upper_.reserve(constraint_.size());
-    }
+    explicit DistinctConstraintState(DistinctConstraint &constraint)
+        : constraint_{constraint}, assigned_(constraint.size()), dirty_{constraint.size()}, lower_{constraint.size()},
+          upper_{constraint.size()} {}
 
     DistinctConstraintState(DistinctConstraintState &&) = delete;
     auto operator=(DistinctConstraintState const &) -> DistinctConstraintState & = delete;
@@ -646,12 +640,12 @@ class DistinctConstraintState final : public AbstractConstraintState {
         val_t idx = 0;
         for (auto const &element : constraint_) {
             auto [lower, upper] = init_(solver, idx);
-            lower_.emplace(lower, idx);
-            upper_.emplace(upper, idx);
+            lower_.order.emplace(lower, idx);
+            upper_.order.emplace(upper, idx);
             // Note: There are no bound updates for elements that are already
             // assigned.
             if (lower == upper) {
-                mark_todo_(1, idx);
+                lower_.todo.add(idx);
             }
             for (auto [co, var] : element) {
                 solver.add_var_watch(var, co > 0 ? idx + 1 : -idx - 1, *this);
@@ -763,71 +757,28 @@ class DistinctConstraintState final : public AbstractConstraintState {
         static_cast<void>(diff);
         uint32_t idx = std::abs(i) - 1;
 
-        mark_dirty_(idx);
-        mark_todo_(i, idx);
+        dirty_.add(idx);
+        // TODO: This only considers the sign of the coefficient. The bound of
+        // the element that changed also depends on the sign of diff. For
+        // example, a decreased upper bound is not propagated if the coefficient
+        // is positive and the element is not assigned.
+        (i > 0 ? lower_ : upper_).todo.add(idx);
         return true;
     }
 
     void undo(val_t i, val_t diff) override {
         static_cast<void>(diff);
-        uint32_t idx = std::abs(i) - 1;
-
-        // mark given element as dirty
-        mark_dirty_(idx);
-
-        // clear todo lists
+        dirty_.add(std::abs(i) - 1);
         clear_todo_();
     }
 
-    //! See `_propagate` for exmamples what is propagated.
+    //! See `propagate_` for examples what is propagated.
     [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc, bool check_state) -> bool override {
         static_cast<void>(check_state); // TODO: the state could still be checked...
         update_(solver);
 
-        for (auto i : todo_lower_) {
-            auto [lower, upper] = assigned_[i];
-            if (lower == upper) {
-                if (!propagate_assigned_(solver, cc, lower, i)) {
-                    return false;
-                }
-            } else {
-                for (auto it = lower_.lower_bound({lower, 0}), ie = lower_.lower_bound({lower + 1, 0}); it != ie;
-                     ++it) {
-                    auto j = it->second;
-                    if (assigned_[j].first == assigned_[j].second) {
-                        if (in_todo_lower_[j] || in_todo_upper_[j]) {
-                            break;
-                        }
-                        if (!propagate_(solver, cc, -1, j, i)) {
-                            return false;
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-
-        for (auto i : todo_upper_) {
-            auto [lower, upper] = assigned_[i];
-            if (lower == upper) {
-                if (!propagate_assigned_(solver, cc, lower, i)) {
-                    return false;
-                }
-            } else {
-                for (auto it = upper_.lower_bound({upper, 0}), ie = upper_.lower_bound({upper + 1, 0}); it != ie;
-                     ++it) {
-                    auto j = it->second;
-                    if (assigned_[j].first == assigned_[j].second) {
-                        if (in_todo_lower_[j] || in_todo_upper_[j]) {
-                            break;
-                        }
-                        if (!propagate_(solver, cc, 1, j, i)) {
-                            return false;
-                        }
-                        break;
-                    }
-                }
-            }
+        if (!propagate_todo_(solver, cc, lower_) || !propagate_todo_(solver, cc, upper_)) {
+            return false;
         }
 
         clear_todo_();
@@ -853,6 +804,55 @@ class DistinctConstraintState final : public AbstractConstraintState {
     }
 
   private:
+    //! Set of indices of elements in insertion order.
+    struct IndexSet {
+        explicit IndexSet(size_t size) : contained(size, false) { indices.reserve(size); }
+
+        void add(uint32_t idx) {
+            if (!contained[idx]) {
+                contained[idx] = true;
+                indices.emplace_back(idx);
+            }
+        }
+
+        void clear() {
+            for (auto idx : indices) {
+                contained[idx] = false;
+            }
+            indices.clear();
+        }
+
+        std::vector<uint32_t> indices;
+        std::vector<bool> contained;
+    };
+
+    //! Data structures to propagate either the lower or upper bounds of
+    //! elements.
+    struct Bounds {
+        explicit Bounds(size_t size) : todo{size} {}
+
+        //! Call the given function for all elements with the given bound until
+        //! it returns false.
+        template <class F> [[nodiscard]] auto visit(sum_t value, F f) const -> bool {
+            for (auto it = order.lower_bound({value, 0}), ie = order.end(); it != ie && it->first == value; ++it) {
+                if (!f(it->second)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        //! Change the bound of an element.
+        void update(uint32_t idx, sum_t old_value, sum_t new_value) {
+            auto node = order.extract(std::pair{old_value, idx});
+            node.value().first = new_value;
+            order.insert(std::move(node));
+        }
+
+        std::set<std::pair<sum_t, uint32_t>> order; //!< bounds and indices of elements
+        IndexSet todo;                              //!< elements to propagate
+    };
+
     //! Introduce a variable and make it equal to the term.
     [[nodiscard]] auto var_(Config const &config, Solver &solver, uint32_t idx, ConstraintVec &added) -> DiffElement {
         auto [lower, upper] = assigned_[idx];
@@ -919,25 +919,48 @@ class DistinctConstraintState final : public AbstractConstraintState {
         return values;
     }
 
-    auto propagate_assigned_(Solver &solver, AbstractClauseCreator &cc, sum_t value, uint32_t idx) -> bool {
-        for (auto it = upper_.lower_bound({value, 0}), ie = upper_.lower_bound({value + 1, 0}); it != ie; ++it) {
-            assert(value == it->first);
-            if (it->second != idx && !propagate_(solver, cc, 1, idx, it->second)) {
-                return false;
+    //! Propagate the enqueued elements.
+    [[nodiscard]] auto propagate_todo_(Solver &solver, AbstractClauseCreator &cc, Bounds const &bounds) -> bool {
+        bool is_lower = &bounds == &lower_;
+        for (auto i : bounds.todo.indices) {
+            auto [lower, upper] = assigned_[i];
+            if (lower == upper) {
+                if (!propagate_assigned_(solver, cc, lower, i)) {
+                    return false;
+                }
+                continue;
             }
-        }
-        for (auto it = lower_.lower_bound({value, 0}), ie = lower_.lower_bound({value + 1, 0}); it != ie; ++it) {
-            assert(value == it->first);
-            if (it->second != idx && !propagate_(solver, cc, -1, idx, it->second)) {
+            // find an assigned element whose value is equal to the bound
+            std::optional<uint32_t> assigned;
+            static_cast<void>(bounds.visit(is_lower ? lower : upper, [&](uint32_t j) -> bool {
+                if (assigned_[j].first == assigned_[j].second) {
+                    assigned = j;
+                }
+                return !assigned.has_value();
+            }));
+            // enqueued elements that are assigned propagate all other elements
+            if (assigned.has_value() && !lower_.todo.contained[*assigned] && !upper_.todo.contained[*assigned] &&
+                !propagate_(solver, cc, !is_lower, *assigned, i)) {
                 return false;
             }
         }
         return true;
     }
 
+    //! Propagate all elements that have a bound equal to the value of the given
+    //! assigned element.
+    [[nodiscard]] auto propagate_assigned_(Solver &solver, AbstractClauseCreator &cc, sum_t value, uint32_t idx)
+        -> bool {
+        auto propagate = [&](bool upper) -> bool {
+            return (upper ? upper_ : lower_).visit(value, [&](uint32_t j) -> bool {
+                return j == idx || propagate_(solver, cc, upper, idx, j);
+            });
+        };
+        return propagate(true) && propagate(false);
+    }
+
     //! Propagate a distinct constraint assuming that element i is assigned and
-    //! one of element j's bounds as determined by s match the value of
-    //! element i.
+    //! the upper or lower bound of element j matches the value of element i.
     //!
     //! The reasons generated by this function are not necessarily unit.
     //! Implementing proper unit propagation for arbitrary linear terms would
@@ -946,117 +969,65 @@ class DistinctConstraintState final : public AbstractConstraintState {
     //! unit later. The whole situation could be simplified by restricting the
     //! syntax of distinct constraints.
     //!
-    //! case s > 0:
+    //! case upper bound:
     //!   example: x != y+z
     //!     x <= 10 & not x <= 9 & y <= 5 & z <= 5 => y <= 4 | z <= 4
     //!   example: x != -y
     //!     x <= 9 & not x <= 8 &     y >= -9  =>     y >= -8
     //!     x <= 9 & not x <= 8 & not y <= -10 => not y <= -9
-    //! case s < 0:
+    //! case lower bound:
     //!   example: x != y
     //!     x = 9 & y >= 9 => y >= 10
     //!     x <= 9 & not x <= 8 & not y <= 8 => not y <= 9
     //!   example: x != -y
     //!     x <= 9 & not x <= 8 & y <= -9 => y <= -10
-    auto propagate_(Solver &solver, AbstractClauseCreator &cc, int s, uint32_t i, uint32_t j) -> bool {
+    [[nodiscard]] auto propagate_(Solver &solver, AbstractClauseCreator &cc, bool upper, uint32_t i, uint32_t j)
+        -> bool {
         auto ass = cc.assignment();
-
         auto &reason = solver.temp_reason();
-        auto const &elem_i = constraint_[i];
-        auto const &elem_j = constraint_[j];
-        bool is_fact = elem_j.size() == 1;
+        auto add_reason = [&](lit_t lit) -> void {
+            if (!ass.is_fixed(lit)) {
+                reason.emplace_back(lit);
+            }
+        };
 
-        auto lit = -constraint_.literal();
-        if (!ass.is_fixed(lit)) {
-            reason.emplace_back(lit);
-        }
+        add_reason(-constraint_.literal());
 
-        // assigned index
-        for (auto [co, var] : elem_i) {
-            static_cast<void>(co);
+        // assigned element
+        for (auto [co, var] : constraint_[i]) {
             auto &vs = solver.var_state(var);
             assert(vs.is_assigned());
-
-            auto lit = -solver.get_literal(cc, vs, vs.upper_bound());
-            assert(ass.is_false(lit));
-            if (!ass.is_fixed(lit)) {
-                reason.emplace_back(lit);
-            }
-
-            lit = solver.get_literal(cc, vs, vs.lower_bound() - 1);
-            assert(ass.is_false(lit));
-            if (!ass.is_fixed(lit)) {
-                reason.emplace_back(lit);
+            for (auto lit :
+                 {-solver.get_literal(cc, vs, vs.upper_bound()), solver.get_literal(cc, vs, vs.lower_bound() - 1)}) {
+                assert(ass.is_false(lit));
+                add_reason(lit);
             }
         }
 
-        // bounded index
-        for (auto [co, var] : elem_j) {
-            auto &vs = solver.var_state(var);
-            if (s * co > 0) {
-                lit = -solver.get_literal(cc, vs, vs.upper_bound());
+        // bounded element
+        bool is_unit = constraint_[j].size() == 1;
+        for (auto [co, var] : constraint_[j]) {
+            // Note: The lower bound of an element is the upper bound of its
+            // negation.
+            auto lit = with_view(solver.var_state(var), upper ? co : -co, [&](auto view, sum_t) -> lit_t {
+                auto lit = -view.get_literal(solver, cc, view.upper());
                 assert(ass.is_false(lit));
-                if (!ass.is_fixed(lit)) {
-                    reason.emplace_back(lit);
-                }
-
-                // add consequence
-                lit = solver.update_literal(cc, vs, vs.upper_bound() - 1,
-                                            is_fact && reason.empty() ? TruthValue::True : TruthValue::Free);
-                if (ass.is_true(lit)) {
-                    return true;
-                }
-                reason.emplace_back(lit);
-            } else {
-                lit = solver.get_literal(cc, vs, vs.lower_bound() - 1);
-                assert(ass.is_false(lit));
-                if (!ass.is_fixed(lit)) {
-                    reason.emplace_back(lit);
-                }
-
-                lit = -solver.update_literal(cc, vs, vs.lower_bound(),
-                                             is_fact && reason.empty() ? TruthValue::False : TruthValue::Free);
-                if (ass.is_true(lit)) {
-                    return true;
-                }
-                reason.emplace_back(lit);
+                add_reason(lit);
+                return view.update_literal(solver, cc, view.upper() - 1, is_unit && reason.empty());
+            });
+            // the consequence already holds
+            if (ass.is_true(lit)) {
+                return true;
             }
+            reason.emplace_back(lit);
         }
 
         return cc.add_clause(reason);
     }
 
-    void mark_dirty_(uint32_t idx) {
-        if (!in_dirty_[idx]) {
-            in_dirty_[idx] = true;
-            dirty_.emplace_back(idx);
-        }
-    }
-
-    void mark_todo_(val_t sign, uint32_t idx) {
-        if (sign > 0) {
-            if (!in_todo_lower_[idx]) {
-                in_todo_lower_[idx] = true;
-                todo_lower_.emplace_back(idx);
-            }
-        } else {
-            if (!in_todo_upper_[idx]) {
-                in_todo_upper_[idx] = true;
-                todo_upper_.emplace_back(idx);
-            }
-        }
-    }
-
     void clear_todo_() {
-        for (auto j : todo_lower_) {
-            in_todo_lower_[j] = false;
-        }
-        todo_lower_.clear();
-
-        for (auto j : todo_upper_) {
-            in_todo_upper_[j] = false;
-        }
-        todo_upper_.clear();
+        lower_.todo.clear();
+        upper_.todo.clear();
     }
 
     //! Recalculates the bounds of the i-th element of the constraint assuming
@@ -1064,35 +1035,18 @@ class DistinctConstraintState final : public AbstractConstraintState {
     [[nodiscard]] auto init_(Solver &solver, uint32_t idx) -> std::pair<sum_t, sum_t> {
         // calculate new values
         auto const &element = constraint_[idx];
-        sum_t upper = element.fixed();
-        sum_t lower = element.fixed();
-        for (auto [co, var] : element) {
-            auto &vs = solver.var_state(var);
-            if (co > 0) {
-                upper += static_cast<sum_t>(co) * vs.upper_bound();
-                lower += static_cast<sum_t>(co) * vs.lower_bound();
-            } else {
-                upper += static_cast<sum_t>(co) * vs.lower_bound();
-                lower += static_cast<sum_t>(co) * vs.upper_bound();
-            }
-        }
-        // set new values
-        assigned_[idx] = {lower, upper};
-        return {lower, upper};
+        auto [lower, upper] = calculate_bounds(solver, element);
+        assigned_[idx] = {element.fixed() + lower, element.fixed() + upper};
+        return assigned_[idx];
     }
 
     //! Recalculate all elements marked dirty.
     void update_(Solver &solver) {
-        for (auto i : dirty_) {
+        for (auto i : dirty_.indices) {
             auto [old_lower, old_upper] = assigned_[i];
-            auto node_lower = lower_.extract(std::pair{old_lower, i});
-            auto node_upper = upper_.extract(std::pair{old_upper, i});
             auto [new_lower, new_upper] = init_(solver, i);
-            node_lower.value().first = new_lower;
-            node_upper.value().first = new_upper;
-            lower_.insert(std::move(node_lower));
-            upper_.insert(std::move(node_upper));
-            in_dirty_[i] = false;
+            lower_.update(i, old_lower, new_lower);
+            upper_.update(i, old_upper, new_upper);
         }
         dirty_.clear();
     }
@@ -1100,20 +1054,15 @@ class DistinctConstraintState final : public AbstractConstraintState {
     DistinctConstraintState(DistinctConstraintState const &) = default;
 
     DistinctConstraint &constraint_; // NOLINT
-    // TODO: The members assigned_, dirty_, todo_upper_, todo_lower_,
-    // in_dirty_, in_todo_upper_, in_todo_lower_ all have predetermined sizes
-    // and can be packed into contiguous memory. Maybe even the sets can be
-    // avoided. The best data structures and algorithms for distinct
-    // propagation should be explored in the literature.
-    std::vector<std::pair<sum_t, sum_t>> assigned_;
-    std::vector<uint32_t> dirty_;
-    std::vector<uint32_t> todo_upper_;
-    std::vector<uint32_t> todo_lower_;
-    std::vector<bool> in_dirty_;
-    std::vector<bool> in_todo_upper_;
-    std::vector<bool> in_todo_lower_;
-    std::set<std::pair<sum_t, uint32_t>> lower_;
-    std::set<std::pair<sum_t, uint32_t>> upper_;
+    // TODO: The members assigned_, dirty_, and the sets of enqueued elements
+    // have predetermined sizes and can be packed into contiguous memory. Maybe
+    // even the ordered sets can be avoided. The best data structures and
+    // algorithms for distinct propagation should be explored in the
+    // literature.
+    std::vector<std::pair<sum_t, sum_t>> assigned_; //!< lower and upper bounds of elements
+    IndexSet dirty_;                                //!< elements whose bounds have to be recalculated
+    Bounds lower_;                                  //!< the lower bounds of elements
+    Bounds upper_;                                  //!< the upper bounds of elements
 };
 
 //! Capture the state of a nonlinear constraint.
