@@ -26,6 +26,9 @@
 
 #include <algorithm>
 #include <ranges>
+#include <stdexcept>
+#include <unordered_set>
+#include <utility>
 
 namespace Clingcon {
 
@@ -69,10 +72,11 @@ class Solver::Level {
         solver.udiff_[vs.var()] += diff;
     }
 
-    //! Update watches and enqueue constraints.
+    //! Inform the constraints watching the given variable about a change of one
+    //! of its bounds and enqueue them if necessary.
     //!
-    //! The parameters determine whether the lookup tables for lower or upper
-    //! bounds are used.
+    //! This also removes watches of constraints that became inactive on a lower
+    //! level.
     void update_constraints_(Solver &solver, var_t var, val_t diff) const {
         auto &watches = solver.var_watches_[var];
         erase_if(watches, [&](auto const &value_cs) -> auto {
@@ -775,6 +779,9 @@ auto Solver::check(AbstractClauseCreator &cc, bool check_state) -> bool {
     if (ass.decision_level() != lvl.level() && lvl.level() >= minimize_level_) {
         return true;
     }
+    if (check_state) {
+        check_state_();
+    }
 
     // Note: We have to loop here because watches for the true/false literals
     // do not fire again.
@@ -788,8 +795,7 @@ auto Solver::check(AbstractClauseCreator &cc, bool check_state) -> bool {
             }
         }
 
-        // update the bounds of the constraints (this is the only place where
-        // the todo queue is filled after initialization)
+        // update the bounds of the constraints and enqueue affected ones
         for (auto var : in_udiff_) {
             lvl.update_constraints_(*this, var, udiff_[var]);
             udiff_[var] = 0;
@@ -819,8 +825,14 @@ auto Solver::check(AbstractClauseCreator &cc, bool check_state) -> bool {
         }
         todo_.clear();
 
-        if (!ret || factmap_.empty()) {
-            return ret;
+        if (!ret) {
+            return false;
+        }
+        if (factmap_.empty()) {
+            if (check_state) {
+                check_state_();
+            }
+            return true;
         }
     }
 }
@@ -1067,45 +1079,49 @@ auto Solver::add_simple(AbstractClauseCreator &cc, lit_t clit, val_t co, var_t v
     return true;
 }
 
-#if 0 // NOLINT
-// This is a useful function for debugging.
-void Solver::check_litmap_() {
-    for (auto [lit, tup] : litmap_) {
-        auto [var, value, prev_lit, succ_lit] = tup;
-        auto &vs = var_state(var);
-        if (auto it = vs.lit_lt(value); it != vs.rend()) {
-            assert(it->second == prev_lit);
+void Solver::check_state_() {
+    auto require = [](bool condition, char const *message) -> void {
+        if (!condition) {
+            throw std::logic_error(message);
         }
-        else {
-            assert(prev_lit == -TRUE_LIT);
-        }
-        if (auto it = vs.lit_gt(value); it != vs.end()) {
-            assert(it->second == succ_lit);
-        }
-        else {
-            assert(succ_lit == TRUE_LIT);
-        }
+    };
+
+    // check that the marks of constraints match the lists containing them
+    std::unordered_set<AbstractConstraintState const *> inactive{inactive_.begin(), inactive_.end()};
+    std::unordered_set<AbstractConstraintState const *> todo{todo_.begin(), todo_.end()};
+    size_t num_inactive = 0;
+    size_t num_todo = 0;
+    for (auto const &[constraint, cs] : c2cs_) {
+        require(cs->marked_inactive() == inactive.contains(cs.get()), "inactive constraint is not marked correctly");
+        require(cs->marked_todo() == todo.contains(cs.get()), "enqueued constraint is not marked correctly");
+        num_inactive += cs->marked_inactive() ? 1 : 0;
+        num_todo += cs->marked_todo() ? 1 : 0;
     }
-    for (auto [lit, var, value, prec_lit] : factmap_) {
-        auto &vs = var_state(var);
-        if (lit == -TRUE_LIT) {
-            if (auto it = vs.lit_lt(value); it != vs.rend()) {
-                assert(it->second == prec_lit);
-            }
-            else {
-                assert(prec_lit == -TRUE_LIT);
-            }
-        }
-        if (lit == TRUE_LIT) {
-            if (auto it = vs.lit_gt(value); it != vs.end()) {
-                assert(it->second == prec_lit);
-            }
-            else {
-                assert(prec_lit == TRUE_LIT);
-            }
-        }
+    require(num_inactive == inactive_.size(), "invalid list of inactive constraints");
+    require(num_todo == todo_.size(), "invalid list of enqueued constraints");
+
+    if (!factmap_.empty()) {
+        return;
     }
+
+    // check that each order literal has the right entry
+    size_t num_literals = 0;
+    for (auto const &vs : var2vs_) {
+        vs.with([&](auto ib, auto ie, auto get_lit, auto get_val, auto inc) -> void {
+            for (auto it = ib; it != ie; inc(it)) {
+                auto lit = get_lit(it);
+                auto value = get_val(it);
+                auto const &olit = litmap_at_(lit);
+                require(olit.valid(lit), "order literal without entry");
+                require(olit.var() == vs.var() && olit.value() == value, "invalid order literal");
+                require(olit.prev() == vs.lit_prev(value), "invalid preceding order literal");
+                require(olit.succ() == vs.lit_succ(value), "invalid succeeding order literal");
+                ++num_literals;
+            }
+        });
+    }
+    auto is_used = [](LitmapEntry const &olit) -> bool { return !olit.invalid(); };
+    require(std::cmp_equal(std::ranges::count_if(litmap_, is_used), num_literals), "entry without order literal");
 }
-#endif
 
 } // namespace Clingcon

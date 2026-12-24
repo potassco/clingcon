@@ -539,9 +539,8 @@ class Solver {
     //! This function resets a state and should be called when a new solve step is
     //! started.
     //!
-    //! This function removes all solve step local variables from the state, maps
-    //! fixed global literals to the true/false literal, and resets the minimize
-    //! constraint.
+    //! This function removes all order literals introduced during the last solve
+    //! step from the state and resets the bound of the minimize constraint.
     void update();
 
     //! Integrate the lower and upper bounds from State `other`.
@@ -585,19 +584,18 @@ class Solver {
     //! Remove a constraint.
     void remove_constraint(AbstractConstraint &constraint);
 
-    //! Simplify the state using fixed literals in the trail up to the given
-    //! offset and the enqueued constraints in the todo list.
+    //! Simplify the state using the fixed literals in the trail, pending facts,
+    //! and the enqueued constraints in the todo list.
     //!
     //! Note that this functions assumes that newly added constraints have been
     //! enqueued before.
     [[nodiscard]] auto simplify(AbstractClauseCreator &cc, bool check_state) -> bool;
 
-    //! Translate constraints in the map l2c and return a list of constraint
-    //! added during translation.
+    //! Translate the given constraints.
     //!
-    //! This functions removes translated constraints from the map and the
-    //! state. Constraints added during the translation have to be added to the
-    //! propagator as well.
+    //! This function removes translated constraints from the vector and the
+    //! state. Constraints added during the translation are appended to the
+    //! vector.
     auto translate(InitClauseCreator &cc, Statistics &stats, Config const &conf, ConstraintVec &constraints) -> bool;
 
     //! Enable translation of minimize constraint.
@@ -704,6 +702,13 @@ class Solver {
     //! propagate the minimize constraint and return.
     [[nodiscard]] auto level_() -> Level &;
 
+    //! Check the consistency of the data structures of the solver.
+    //!
+    //! This function is meant for debugging and throws a logic error if there is
+    //! an inconsistency. Order literals are only checked if there are no pending
+    //! facts.
+    void check_state_();
+
     //! Fix the literal of a value without a literal on the top level.
     //!
     //! The resulting bound is integrated by the next call to Solver::check.
@@ -725,14 +730,18 @@ class Solver {
     std::vector<VarState> var2vs_;
     //! Vector for per decision level state.
     std::vector<Level> levels_;
-    //! Map from order literals to a list of var_t, val_t pairs.
+    //! Vector mapping solver variables to order literals.
     //!
-    //! If there is an order literal for `var<=value`, then the pair
-    //! `(var,value)` is contained in the map
+    //! If there is an order literal for `var<=value`, then the entry at the
+    //! index of its solver variable contains `var`, `value`, the sign of the
+    //! literal, and the preceding and succeeding order literals of `var`.
     std::vector<LitmapEntry> litmap_;
-    //! Like litmap but for facts only.
+    //! Facts that have not been integrated yet.
+    //!
+    //! Each tuple contains the true or false literal, a variable, a value, and
+    //! the succeeding or preceding order literal, respectively.
     std::vector<std::tuple<lit_t, var_t, val_t, lit_t>> factmap_;
-    //! A mapping from constraint states to constraints.
+    //! A mapping from constraints to constraint states.
     std::unordered_map<AbstractConstraint *, UniqueConstraintState> c2cs_;
     //! Watches mapping variables to a constraint state and a constraint
     //! specific integer value.
@@ -756,7 +765,7 @@ class Solver {
     //! List of constraint states that can become inactive on the next level.
     std::vector<AbstractConstraintState *> inactive_;
     //! List of variable/coefficient/constraint triples that have been removed
-    //! from the Solver::v2cs_ map.
+    //! from Solver::var_watches_.
     std::vector<std::tuple<var_t, val_t, AbstractConstraintState *>> removed_var_watches_;
     //! Reason vector to avoid unnecessary allocations.
     std::vector<lit_t> temp_reason_;
