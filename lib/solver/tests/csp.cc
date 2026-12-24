@@ -171,6 +171,13 @@ TEST_CASE_METHOD(Fixture, "distinct", "[solving]") {
         REQUIRE(solve("&distinct { 2*x+7; 3*y+2; 5*z+3}.", 2, 3) ==
                 S({{"x=2 y=2 z=2", "x=2 y=2 z=3", "x=3 y=2 z=3", "x=3 y=3 z=3"}}));
     }
+    SECTION("fixed elements") {
+        REQUIRE(solve("&distinct { x; 2; 2 }.", 0, 1) == S({}));
+        REQUIRE(solve("&distinct { x; y; z }. &sum { y } = 2. &sum { z } = 2.", 0, 2) == S({}));
+        REQUIRE(solve("{a}. &distinct { x; 1; 0; 0 } :- a.", 0, 1) == S({"x=0", "x=1"}));
+        REQUIRE(solve("{a}. &distinct { x; 1; 1; 0 } :- a.", 0, 1) == S({"x=0", "x=1"}));
+        REQUIRE(solve("{a}. &distinct { x; 2; 0 } :- a.", 0, 1) == S({"a x=1", "x=0", "x=1"}));
+    }
 }
 
 TEST_CASE_METHOD(Fixture, "optimize", "[solving]") {

@@ -810,6 +810,11 @@ class DistinctConstraintState final : public AbstractConstraintState {
             auto [lower, upper] = init_(solver, idx);
             lower_.emplace(lower, idx);
             upper_.emplace(upper, idx);
+            // Note: There are no bound updates for elements that are already
+            // assigned.
+            if (lower == upper) {
+                mark_todo_(1, idx);
+            }
             for (auto [co, var] : element) {
                 solver.add_var_watch(var, co > 0 ? idx + 1 : -idx - 1, *this);
             }
