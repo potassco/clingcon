@@ -203,15 +203,21 @@ class Solver::Level {
 
         solver.inactive_.erase(std::remove_if(solver.inactive_.begin(), solver.inactive_.end(),
                                               [in_removed](auto *cs) -> auto {
+                                                  if (!in_removed(*cs)) {
+                                                      return false;
+                                                  }
                                                   cs->mark_active();
-                                                  return in_removed(*cs);
+                                                  return true;
                                               }),
                                solver.inactive_.end());
 
         solver.todo_.erase(std::remove_if(solver.todo_.begin(), solver.todo_.end(),
                                           [in_removed](auto *cs) -> auto {
+                                              if (!in_removed(*cs)) {
+                                                  return false;
+                                              }
                                               cs->mark_todo(false);
-                                              return in_removed(*cs);
+                                              return true;
                                           }),
                            solver.todo_.end());
     }
