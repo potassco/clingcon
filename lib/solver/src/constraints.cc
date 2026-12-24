@@ -1062,6 +1062,15 @@ class DistinctConstraintState final : public AbstractConstraintState {
 
 //! Capture the state of a nonlinear constraint.
 class NonlinearConstraintState final : public AbstractConstraintState {
+    //! Call the given function with a view on variable z such that its
+    //! coefficient is positive.
+    //!
+    //! This function must only be called if there is a linear term.
+    template <class F> auto visit_z_(Solver &solver, F &&f) const -> decltype(auto) {
+        assert(constraint_.has_co_c());
+        return with_view(solver.var_state(constraint_.var_z()), constraint_.co_b(), std::forward<F>(f));
+    }
+
   public:
     explicit NonlinearConstraintState(NonlinearConstraint &constraint) : constraint_{constraint} {}
 
@@ -1117,178 +1126,63 @@ class NonlinearConstraintState final : public AbstractConstraintState {
         static_cast<void>(diff);
     }
 
-    static auto get_bound(nsum_t co_a, VarState &vs_x, VarState &vs_y)
-        -> std::tuple<nsum_t, nsum_t, nsum_t, nsum_t, nsum_t, nsum_t> {
-        nsum_t lower_x = vs_x.lower_bound();
-        nsum_t upper_x = vs_x.upper_bound();
-        nsum_t lower_y = vs_y.lower_bound();
-        nsum_t upper_y = vs_y.upper_bound();
-
-        auto lhs_ll = co_a * lower_x * lower_y;
-        auto lhs_lu = co_a * lower_x * upper_y;
-        auto lhs_ul = co_a * upper_x * lower_y;
-        auto lhs_uu = co_a * upper_x * upper_y;
-
-        nsum_t lower = std::min({lhs_ll, lhs_lu, lhs_ul, lhs_uu});
-        nsum_t upper = std::max({lhs_ll, lhs_lu, lhs_ul, lhs_uu});
-
-        if (lower == lhs_ll) {
-            return {lower_x, upper_x, lower_y, upper_y, lower, upper};
-        }
-        if (lower == lhs_lu) {
-            return {lower_x, upper_x, upper_y, lower_y, lower, upper};
-        }
-        if (lower == lhs_ul) {
-            return {upper_x, lower_x, lower_y, upper_y, lower, upper};
-        }
-        return {upper_x, lower_x, upper_y, lower_y, lower, upper};
-    }
-
     //! Propagates the constraint.
+    //!
+    //! TODO: So far, only the linear term is propagated. The nonlinear term
+    //! should be propagated, too. For example, a better upper bound for `x*y`
+    //! gives an upper bound for `x` if `y` is positive. The case that `y` is
+    //! negative should be similar. The remaining cases are more complicated
+    //! because the bound excludes an interval in the middle of the domain. Then,
+    //! something can be propagated only if one end of the domain is excluded as
+    //! well.
     [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc, bool check_state) -> bool override {
-        // TODO: This implementation is just a first shot that has to be
-        // refined further.
         static_cast<void>(check_state);
 
         auto ass = cc.assignment();
         auto clit = constraint_.literal();
         assert(!ass.is_false(clit));
 
-        auto &vs_x = solver.var_state(constraint_.var_x());
-        auto &vs_y = solver.var_state(constraint_.var_y());
-        nsum_t co_a = constraint_.co_a();
-
-        auto [lower_x, upper_x, lower_y, upper_y, lower_t, upper_t] = get_bound(co_a, vs_x, vs_y);
-
-        VarState *vs_z{nullptr};
-        nsum_t co_b = constraint_.co_b();
-        nsum_t lower_z{0};
-        nsum_t upper_z{0};
-        nsum_t lower_u{0};
-        nsum_t upper_u{0};
-        if (co_b != 0) {
-            vs_z = &solver.var_state(constraint_.var_z());
-            if (co_b < 0) {
-                lower_z = vs_z->upper_bound();
-                upper_z = vs_z->lower_bound();
-            } else {
-                lower_z = vs_z->lower_bound();
-                upper_z = vs_z->upper_bound();
-            }
-            lower_u += co_b * lower_z;
-            upper_u += co_b * upper_z;
-        }
         nsum_t rhs = constraint_.rhs();
-        nsum_t lower_lhs = lower_t + lower_u;
-        nsum_t upper_lhs = upper_t + upper_u;
+        auto [lower_xy, upper_xy] = nonlinear_bounds_(solver);
+        auto [lower_z, upper_z] = linear_bounds_(solver);
 
-        if (upper_lhs <= rhs) {
+        // skip constraints that cannot become false
+        if (upper_xy + upper_z <= rhs) {
             solver.mark_inactive(*this);
             return true;
         }
 
-        // std::cerr << "check lower: " << co_a << "*" << lower_x << "*" << lower_y << " + " << co_b << "*" << lower_z
-        // << " <= " << constraint_.rhs() << "    (" << (co_a * lower_x * lower_y + co_b * lower_z) << " <= " <<
-        // constraint_.rhs() << ")" << std::endl;
-        if (lower_lhs > rhs) {
-            // TODO: For nonlinear constraints it is probably necessary to add
-            // the range, in general. But there should also be some cases where
-            // this is not required. For example, if all bounds are positive
-            // (or negative) the term a*b should behave monotonically.
-            // std::cerr << "  the constraint is conflicting" << std::endl;
+        // the constraint literal has to be false
+        if (lower_xy + lower_z > rhs) {
             auto &reason = solver.temp_reason();
-            reason.emplace_back(-solver.get_literal(cc, vs_x, vs_x.upper_bound()));
-            reason.emplace_back(solver.get_literal(cc, vs_x, vs_x.lower_bound() - 1));
-            reason.emplace_back(-solver.get_literal(cc, vs_y, vs_y.upper_bound()));
-            reason.emplace_back(solver.get_literal(cc, vs_y, vs_y.lower_bound() - 1));
-            if (vs_z != nullptr) {
-                if (co_b < 0) {
-                    reason.emplace_back(-solver.get_literal(cc, *vs_z, vs_z->upper_bound()));
-                } else {
-                    reason.emplace_back(solver.get_literal(cc, *vs_z, vs_z->lower_bound() - 1));
-                }
+            add_nonlinear_reason_(solver, cc, reason);
+            if (constraint_.has_co_c()) {
+                reason.emplace_back(visit_z_(
+                    solver, [&](auto view, sum_t) -> lit_t { return view.get_literal(solver, cc, view.lower() - 1); }));
             }
-            // the constraint literal has to be false
             reason.emplace_back(-clit);
             solver.mark_inactive(*this);
             return cc.add_clause(reason);
         }
 
         // bounds are only propagated if the constraint literal is true
-        if (!ass.is_true(clit)) {
+        if (!ass.is_true(clit) || !constraint_.has_co_c()) {
             return true;
         }
 
-        // TODO: the code has to be refined.
-        // Some first throw to propagate the linear term. This should be quite
-        // similar to the propagation of linear constraints.
-        // - we want: lower_t + co_b * bound_z <= rhs;
-        // - co_b * bound_z <= rhs - lower_t;
-        //   - case co_b > 0:
-        //     - bound_z <= floor((rhs - lower_t) / co_b)
-        //     - we get a new upper bound for term u
-        //   - case co_b < 0:
-        //     - bound_z >= ceil((rhs - lower_t) / co_b)
-        //     - we get a new lower bound for term u
-        if (vs_z != nullptr) {
-            if (co_b > 0) {
-                nsum_t bound_z = floordiv(rhs - lower_t, co_b);
-                if (bound_z < upper_z) {
-                    // std::cerr << "we got a new lower bound for y: " << bound_y << " < " << upper_y << std::endl;
-                    auto &reason = solver.temp_reason();
-                    reason.emplace_back(-solver.get_literal(cc, vs_x, vs_x.upper_bound()));
-                    reason.emplace_back(solver.get_literal(cc, vs_x, vs_x.lower_bound() - 1));
-                    reason.emplace_back(-solver.get_literal(cc, vs_y, vs_y.upper_bound()));
-                    reason.emplace_back(solver.get_literal(cc, vs_y, vs_y.lower_bound() - 1));
-
-                    reason.emplace_back(-clit);
-                    reason.emplace_back(solver.get_literal(cc, *vs_z, static_cast<val_t>(bound_z)));
-                    if (!cc.add_clause(reason)) {
-                        return false;
-                    }
-                }
+        // propagate the linear term: z <= floor((rhs - lower_xy) / co)
+        nsum_t slack = rhs - lower_xy;
+        return visit_z_(solver, [&](auto view, sum_t co) -> bool {
+            nsum_t bound = floordiv(slack, nsum_t{co});
+            if (bound >= view.upper()) {
+                return true;
             }
-            if (co_b < 0) {
-                nsum_t bound_z = ceildiv(rhs - lower_t, co_b);
-                if (bound_z > upper_z) {
-                    // std::cerr << "we got a new lower bound for y: " << bound_z << " > " << upper_z << std::endl;
-                    auto &reason = solver.temp_reason();
-                    reason.emplace_back(-solver.get_literal(cc, vs_x, vs_x.upper_bound()));
-                    reason.emplace_back(solver.get_literal(cc, vs_x, vs_x.lower_bound() - 1));
-                    reason.emplace_back(-solver.get_literal(cc, vs_y, vs_y.upper_bound()));
-                    reason.emplace_back(solver.get_literal(cc, vs_y, vs_y.lower_bound() - 1));
-
-                    reason.emplace_back(-clit);
-                    reason.emplace_back(-solver.get_literal(cc, *vs_z, static_cast<val_t>(bound_z) - 1));
-                    if (!cc.add_clause(reason)) {
-                        return false;
-                    }
-                }
-            }
-        }
-
-        // TODO: the nonlinear terms should be propagated too
-        if (co_a > 0) {
-            nsum_t bound_xy = floordiv(rhs - lower_u, co_a);
-            if (bound_xy < upper_x * upper_y) {
-                // std::cerr << "better upper bound for x*y: " << bound_xy << " < " << upper_x << "*" << upper_y << " =
-                // " << (upper_x * upper_y) << std::endl;
-                //  ub(x*y) = xy
-                //  case lb(y) > 0
-                //    (the sign of xy determines the maximum)
-                //    x <= ceil(max(xy / l(y), xy / u(y)))
-                //  case ub(y) < 0:
-                //    should be similar to the previous case
-                //  the other cases are more complicated
-                //    we can get different bound combinations for reasons for ub(x*y)
-                //    we can get a conjunction of x => l | x <= u as reason
-                //    if one of the terms is false, we can still propagate
-                //    or by relaxing the bounds until one of the becomes false and the other can be propagated
-                //    this looks tedious and is probably best developed on paper
-            }
-        }
-
-        return true;
+            auto &reason = solver.temp_reason();
+            add_nonlinear_reason_(solver, cc, reason);
+            reason.emplace_back(-clit);
+            reason.emplace_back(view.get_literal(solver, cc, static_cast<val_t>(bound)));
+            return cc.add_clause(reason);
+        });
     }
 
     //! Check if the solver meets the state invariants.
@@ -1311,6 +1205,39 @@ class NonlinearConstraintState final : public AbstractConstraintState {
 
   private:
     NonlinearConstraintState(NonlinearConstraintState const &) = default;
+
+    //! Calculate the bounds of the linear term.
+    [[nodiscard]] auto linear_bounds_(Solver &solver) const -> std::pair<nsum_t, nsum_t> {
+        if (!constraint_.has_co_c()) {
+            return {0, 0};
+        }
+        return visit_z_(solver, [](auto view, sum_t co) -> std::pair<nsum_t, nsum_t> {
+            return {nsum_t{co} * view.lower(), nsum_t{co} * view.upper()};
+        });
+    }
+
+    //! Calculate the bounds of the nonlinear term.
+    [[nodiscard]] auto nonlinear_bounds_(Solver &solver) const -> std::pair<nsum_t, nsum_t> {
+        auto &vs_x = solver.var_state(constraint_.var_x());
+        auto &vs_y = solver.var_state(constraint_.var_y());
+        nsum_t lower_x = nsum_t{constraint_.co_a()} * vs_x.lower_bound();
+        nsum_t upper_x = nsum_t{constraint_.co_a()} * vs_x.upper_bound();
+        return std::minmax({nsum_t{lower_x * vs_y.lower_bound()}, nsum_t{lower_x * vs_y.upper_bound()},
+                            nsum_t{upper_x * vs_y.lower_bound()}, nsum_t{upper_x * vs_y.upper_bound()}});
+    }
+
+    //! Add literals explaining the bounds of the nonlinear term.
+    //!
+    //! TODO: In general, the bounds depend on the lower and upper bounds of both
+    //! variables. But there are cases where some of them are not required. For
+    //! example, if all bounds are positive, the term is monotone.
+    void add_nonlinear_reason_(Solver &solver, AbstractClauseCreator &cc, std::vector<lit_t> &reason) const {
+        for (auto var : {constraint_.var_x(), constraint_.var_y()}) {
+            auto &vs = solver.var_state(var);
+            reason.emplace_back(-solver.get_literal(cc, vs, vs.upper_bound()));
+            reason.emplace_back(solver.get_literal(cc, vs, vs.lower_bound() - 1));
+        }
+    }
 
     NonlinearConstraint &constraint_;
 };
