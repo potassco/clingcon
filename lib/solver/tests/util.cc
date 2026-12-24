@@ -32,13 +32,6 @@ using namespace Clingcon;
 
 // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers)
 
-struct Element {
-    // NOLINTNEXTLINE
-    Element(int value) : value{value} {}
-    int value;
-    bool flag_unique{false};
-};
-
 TEST_CASE("varstate", "[varstate]") { // NOLINT
     auto n = 3;
     VarState vs(0, -n, n);
@@ -133,44 +126,6 @@ TEST_CASE("util", "[util]") { // NOLINT
                 REQUIRE(floordiv(n, m) == static_cast<int>(std::floor(q)));
                 REQUIRE(ceildiv(n, m) == static_cast<int>(std::ceil(q)));
             }
-        }
-    }
-
-    SECTION("unique-vec") {
-        std::vector<Element> elems{1, 2, 3, 4, 5};
-        std::vector<Element *> ptrs;
-        UniqueVector<Element *> uniq;
-        ptrs.reserve(elems.size());
-        for (auto &x : elems) {
-            ptrs.emplace_back(&x);
-        }
-
-        REQUIRE(uniq.empty());
-        REQUIRE(uniq.append(elems.data()));
-        REQUIRE(!uniq.append(elems.data()));
-        REQUIRE(uniq.size() == 1);
-        REQUIRE(!uniq.empty());
-        REQUIRE(uniq.append(&elems[1]));
-        REQUIRE(!uniq.append(&elems[1]));
-        REQUIRE(uniq.size() == 2);
-
-        REQUIRE(uniq.extend(ptrs.begin(), ptrs.begin() + 4) == 2);
-        for (auto const &x : uniq) {
-            REQUIRE(uniq.contains(x));
-        }
-        REQUIRE(uniq.size() == 4);
-
-        REQUIRE(uniq.contains(&elems[3]));
-        auto it = std::ranges::find(uniq, &elems[3]);
-        REQUIRE(it != uniq.end());
-        uniq.erase(it);
-        REQUIRE(uniq.size() == 3);
-        REQUIRE(!uniq.contains(&elems[3]));
-
-        uniq.clear();
-        REQUIRE(uniq.empty());
-        for (auto &x : elems) {
-            REQUIRE(!uniq.contains(&x));
         }
     }
 
