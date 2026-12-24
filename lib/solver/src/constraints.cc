@@ -1322,6 +1322,8 @@ class NonlinearConstraintState final : public AbstractConstraintState {
 
 //! Capture the state of a disjoint constraint.
 class DisjointConstraintState final : public AbstractConstraintState {
+    //! The values an element can occupy together with intermediate results of
+    //! the propagation.
     struct Interval {
         size_t var;
         val_t left;
@@ -1332,64 +1334,48 @@ class DisjointConstraintState final : public AbstractConstraintState {
         val_t u;
     };
 
-    enum class PropagateType : uint8_t { Lower, Upper };
-    template <PropagateType type> struct Algorithm { // NOLINT(cppcoreguidelines-pro-type-member-init)
+    //! Propagates the lower bounds of (negated) elements.
+    //!
+    //! To propagate upper bounds, the intervals are mirrored: an element
+    //! occupying `[x, x+w-1]` becomes `[-x-(w-1), -x]`. Hence, the lower bound of
+    //! a mirrored interval is the one of view `-x` minus an offset of `w-1`.
+    template <bool negated> struct Algorithm { // NOLINT(cppcoreguidelines-pro-type-member-init)
         using It = std::vector<Interval>::iterator;
 
-        [[nodiscard]] static auto lower(Interval const &i) -> val_t {
-            if constexpr (type == PropagateType::Lower) {
-                return i.left;
+        [[nodiscard]] static auto lower(Interval const &i) -> val_t { return negated ? -i.right : i.left; }
+
+        [[nodiscard]] static auto upper(Interval const &i) -> val_t { return negated ? -i.left : i.right; }
+
+        //! Set the last lower bound to the given propagated bound.
+        static void set_last_lower(Interval &i, val_t b) {
+            if constexpr (negated) {
+                i.last_right = -b;
             } else {
-                return -i.right;
+                i.last_left = b;
             }
         }
-
-        [[nodiscard]] static auto upper(Interval const &i) -> val_t {
-            if constexpr (type == PropagateType::Lower) {
-                return i.right;
-            } else {
-                return -i.left;
-            }
-        }
-
-        [[nodiscard]] static auto lower(It i) -> val_t { return lower(*i); }
-
-        [[nodiscard]] static auto upper(It i) -> val_t { return upper(*i); }
-
-        [[nodiscard]] static auto weight(It i) -> val_t { return i->weight; }
-
-        [[nodiscard]] static auto u(It i) -> val_t & { return i->u; }
 
         [[nodiscard]] static auto changed(Interval const &x) -> bool {
             return x.left != x.last_left || x.right != x.last_right;
         }
 
-        [[nodiscard]] auto update_bound(std::vector<lit_t> &reason, It i, val_t b) -> bool {
-            auto &vs = solver.var_state(i->var);
-            if constexpr (type == PropagateType::Lower) {
-                reason.emplace_back(solver.get_literal(cc, vs, vs.lower_bound() - 1));
-                // Note: we cap the new lower bound here to the upper bound to
-                // avoid introducing variables above the upper bound. It is
-                // possible to introduce a new variable, but it would have to be
-                // implied by the closest order literal to not have it dangling
-                // around later. And it should only be done on the current
-                // decision level to avoid backtracking without a conflict.
-                //
-                // See for example the sum constraint state, which refines
-                // reasons in the hope of getting better conflict but making
-                // sure to avoid the above-mentioned cases.
-                auto val = std::min(b - 1, vs.upper_bound());
-                auto lit = -solver.update_literal(cc, vs, val, TruthValue::Free);
-                reason.emplace_back(lit);
-                i->last_left = b;
-            } else {
-                reason.emplace_back(-solver.get_literal(cc, vs, vs.upper_bound()));
-                // Note: similar to the note above.
-                auto val = std::max(-b - weight(i) + 1, vs.lower_bound() - 1);
-                auto lit = solver.update_literal(cc, vs, val, TruthValue::Free);
-                reason.emplace_back(lit);
-                i->last_right = -b;
-            }
+        //! Propagate the new lower bound b of an interval.
+        [[nodiscard]] auto update_bound(std::vector<lit_t> &reason, Interval &i, val_t b) -> bool {
+            auto view = View<negated>{solver.var_state(i.var)};
+            reason.emplace_back(view.get_literal(solver, cc, view.lower() - 1));
+            // Note: we cap the new lower bound here to the upper bound to
+            // avoid introducing variables above the upper bound. It is
+            // possible to introduce a new variable, but it would have to be
+            // implied by the closest order literal to not have it dangling
+            // around later. And it should only be done on the current
+            // decision level to avoid backtracking without a conflict.
+            //
+            // See for example the sum constraint state, which refines
+            // reasons in the hope of getting better conflict but making
+            // sure to avoid the above-mentioned cases.
+            auto bound = negated ? b + i.weight - 1 : b;
+            reason.emplace_back(-view.get_literal(solver, cc, std::min(bound - 1, view.upper())));
+            set_last_lower(i, b);
             return cc.add_clause(reason);
         }
 
@@ -1404,7 +1390,7 @@ class DisjointConstraintState final : public AbstractConstraintState {
                 // includes all variables contained in the range [a, b].
                 // Because b is the current upper bound, all upper
                 // bounds of intervals k are smaller or equal than b.
-                if (lower(i) >= a) {
+                if (lower(*i) >= a) {
                     auto &vs = solver.var_state(i->var);
                     auto l = solver.get_literal(cc, vs, vs.lower_bound() - 1);
                     auto u = -solver.get_literal(cc, vs, vs.upper_bound());
@@ -1424,12 +1410,12 @@ class DisjointConstraintState final : public AbstractConstraintState {
             std::vector<lit_t> *reason{nullptr};
             size_t size{0};
             for (auto j = i + 1; j != end; ++j) {
-                if (lower(j) >= a && lower(j) <= b) {
+                if (lower(*j) >= a && lower(*j) <= b) {
                     if (reason == nullptr) {
                         reason = &calculate_reason(a, i + 1);
                         size = reason->size();
                     }
-                    if (!update_bound(*reason, j, b + 1)) {
+                    if (!update_bound(*reason, *j, b + 1)) {
                         return false;
                     }
                     reason->resize(size);
@@ -1444,30 +1430,30 @@ class DisjointConstraintState final : public AbstractConstraintState {
             i->last_left = i->left;
             i->last_right = i->right;
 
-            u(i) = lower(i) + weight(i) - 1;
+            i->u = lower(*i) + i->weight - 1;
 
             for (auto j = begin; j != i; ++j) {
-                if (lower(j) < lower(i)) {
-                    u(j) += weight(i);
-                    if (u(j) > upper(i)) {
-                        return cc.add_clause(calculate_reason(lower(j), i + 1));
+                if (lower(*j) < lower(*i)) {
+                    j->u += i->weight;
+                    if (j->u > upper(*i)) {
+                        return cc.add_clause(calculate_reason(lower(*j), i + 1));
                     }
-                    if (u(j) == upper(i) && (k == end || lower(j) < lower(k))) {
+                    if (j->u == upper(*i) && (k == end || lower(*j) < lower(*k))) {
                         k = j;
                     }
                 } else {
-                    u(i) += weight(j);
+                    i->u += j->weight;
                 }
             }
 
-            if (u(i) > upper(i)) {
-                return cc.add_clause(calculate_reason(lower(i), i + 1));
+            if (i->u > upper(*i)) {
+                return cc.add_clause(calculate_reason(lower(*i), i + 1));
             }
-            if (u(i) == upper(i) && (k == end || lower(i) < lower(k))) {
+            if (i->u == upper(*i) && (k == end || lower(*i) < lower(*k))) {
                 k = i;
             }
 
-            return k == end || propagate(lower(k), upper(i), i);
+            return k == end || propagate(lower(*k), upper(*i), i);
         }
 
         [[nodiscard]] auto propagate() -> bool {
@@ -1567,10 +1553,10 @@ class DisjointConstraintState final : public AbstractConstraintState {
             x.right = vs.upper_bound() + x.weight - 1;
         }
 
-        return Algorithm<PropagateType::Lower>::run(solver, cc, constraint_.literal(), force_update, intervals_.begin(),
-                                                    intervals_.end()) &&
-               Algorithm<PropagateType::Upper>::run(solver, cc, constraint_.literal(), force_update, intervals_.begin(),
-                                                    intervals_.end());
+        return Algorithm<false>::run(solver, cc, constraint_.literal(), force_update, intervals_.begin(),
+                                     intervals_.end()) &&
+               Algorithm<true>::run(solver, cc, constraint_.literal(), force_update, intervals_.begin(),
+                                    intervals_.end());
     }
 
     void check_full(Solver &solver) override {
