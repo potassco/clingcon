@@ -33,6 +33,7 @@
 #include <functional>
 #include <map>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 
 //! @file clingcon/solver.hh
@@ -117,43 +118,40 @@ class AbstractConstraintState {
     //! @name Functions to Manage Todo Sets
     //! @{
 
-    //! Mark the constraint state as todo item.
-    virtual auto mark_todo(bool todo) -> bool = 0;
+    //! Mark the constraint state as todo item and return the previous mark.
+    auto mark_todo(bool todo) -> bool { return std::exchange(todo_, todo); }
     //! Returns true if the constraint is marked as todo item.
-    [[nodiscard]] virtual auto marked_todo() const -> bool = 0;
+    [[nodiscard]] auto marked_todo() const -> bool { return todo_; }
 
     //! @}
 
-    //! @name Functions to Manage Sets of Inactive Constraint States (Template)
+    //! @name Functions to Manage Sets of Inactive Constraint States
     //! @{
 
     //! Returns true if the constraint is marked inactive.
-    [[nodiscard]] auto marked_inactive() const -> bool { return inactive_level() > 0; }
+    [[nodiscard]] auto marked_inactive() const -> bool { return inactive_level_ > 0; }
     //! Returns true if the constraint is removable.
-    [[nodiscard]] virtual auto removable() -> bool = 0;
+    [[nodiscard]] virtual auto removable() const -> bool { return true; }
     //! Mark a constraint inactive on the given level.
     void mark_inactive(level_t level) {
         assert(!marked_inactive());
-        inactive_level(level + 1);
+        inactive_level_ = level + 1;
     }
     //! Mark a constraint active.
-    void mark_active() { inactive_level(0); }
+    void mark_active() { inactive_level_ = 0; }
     //! A constraint is removable if it has been marked inactive on a lower
     //! level.
-    [[nodiscard]] auto removable(level_t level) -> bool { return marked_inactive() && inactive_level() <= level; }
+    [[nodiscard]] auto removable(level_t level) const -> bool { return marked_inactive() && inactive_level_ <= level; }
 
     //! @}
 
   protected:
-    //! @name Functions Manage Sets of Inactive Constraint States (Virtual)
-    //! @{
+    //! Constraint states can only be copied using function copy.
+    AbstractConstraintState(AbstractConstraintState const &) = default;
 
-    //! Get the level on which the constraint became inactive.
-    [[nodiscard]] virtual auto inactive_level() const -> level_t = 0;
-    //! Set the level on which the constraint became inactive.
-    virtual void inactive_level(level_t level) = 0;
-
-    //! @}
+  private:
+    level_t inactive_level_{0}; //!< level on which the constraint became inactive plus one or zero
+    bool todo_{false};          //!< whether the constraint is marked as todo item
 };
 
 template <class T> void Destroy::operator()(T *x) const {

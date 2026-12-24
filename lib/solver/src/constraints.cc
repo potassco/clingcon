@@ -31,43 +31,38 @@ namespace Clingcon {
 
 namespace {
 
-//! Implements propagation for sum and minimize constraints.
-template <bool tagged, typename T> class SumConstraintStateImpl final : public T {
+//! Common functionality of the states of sum and minimize constraints.
+//!
+//! Both constraints have the form `sum <= rhs`. The difference is that the
+//! right-hand-side of a minimize constraint depends on the best bound found so
+//! far. Hence, there might be no right-hand-side yet and clauses learned from
+//! the constraint are only valid during the current solve step.
+template <typename T> class LinearConstraintState : public AbstractConstraintState {
+    static constexpr bool tagged = std::is_same_v<T, MinimizeConstraint>;
+
   public:
-    explicit SumConstraintStateImpl(decltype(T::constraint_) constraint) : T{constraint} {}
-    SumConstraintStateImpl(SumConstraintStateImpl &&) = delete;
+    explicit LinearConstraintState(T &constraint) : constraint_{constraint} {}
+    LinearConstraintState(LinearConstraintState &&) = delete;
+    auto operator=(LinearConstraintState const &) -> LinearConstraintState & = delete;
+    auto operator=(LinearConstraintState &&) -> LinearConstraintState & = delete;
+    ~LinearConstraintState() override = default;
 
-    [[nodiscard]] auto copy() const -> UniqueConstraintState override {
-        return UniqueConstraintState{new SumConstraintStateImpl(*this)};
-    }
+    // Note: Bounds of minimize constraints change between solve calls.
+    [[nodiscard]] auto removable() const -> bool override { return !tagged; }
 
-    [[nodiscard]] auto removable() -> bool override { return !tagged; }
-
-    auto constraint() -> decltype(T::constraint_) override { return T::constraint_; }
-
-    auto mark_todo(bool todo) -> bool override {
-        auto ret = T::todo_;
-        T::todo_ = todo;
-        return ret;
-    }
-
-    [[nodiscard]] auto marked_todo() const -> bool override { return T::todo_; }
-
-    [[nodiscard]] auto inactive_level() const -> level_t override { return T::inactive_level_; }
-
-    void inactive_level(level_t level) override { T::inactive_level_ = level; }
+    auto constraint() -> T & override { return constraint_; }
 
     void attach(Solver &solver) override {
-        T::lower_bound_ = T::upper_bound_ = 0;
-        for (auto [co, var] : T::constraint_) {
+        lower_bound_ = upper_bound_ = 0;
+        for (auto [co, var] : constraint_) {
             auto &vs = solver.var_state(var);
             solver.add_var_watch(var, co, *this);
             if (co > 0) {
-                T::lower_bound_ += static_cast<sum_t>(vs.lower_bound()) * co;
-                T::upper_bound_ += static_cast<sum_t>(vs.upper_bound()) * co;
+                lower_bound_ += static_cast<sum_t>(vs.lower_bound()) * co;
+                upper_bound_ += static_cast<sum_t>(vs.upper_bound()) * co;
             } else {
-                T::lower_bound_ += static_cast<sum_t>(vs.upper_bound()) * co;
-                T::upper_bound_ += static_cast<sum_t>(vs.lower_bound()) * co;
+                lower_bound_ += static_cast<sum_t>(vs.upper_bound()) * co;
+                upper_bound_ += static_cast<sum_t>(vs.lower_bound()) * co;
             }
         }
     }
@@ -75,9 +70,9 @@ template <bool tagged, typename T> class SumConstraintStateImpl final : public T
     void undo(val_t i, val_t diff) override {
         sum_t x = static_cast<sum_t>(i) * diff;
         if (x > 0) {
-            T::lower_bound_ -= x;
+            lower_bound_ -= x;
         } else {
-            T::upper_bound_ -= x;
+            upper_bound_ -= x;
         }
     }
 
@@ -85,21 +80,22 @@ template <bool tagged, typename T> class SumConstraintStateImpl final : public T
         sum_t x = static_cast<sum_t>(i) * diff;
         assert(x != 0);
         if (x < 0) {
-            T::upper_bound_ += x;
+            upper_bound_ += x;
             return false;
         }
-        T::lower_bound_ += x;
+        lower_bound_ += x;
         return true;
     }
 
     void check_full(Solver &solver) override {
-        if (!T::has_rhs(solver)) {
+        auto bound = get_rhs_(solver);
+        if (!bound.has_value()) {
             return;
         }
-        auto rhs = T::rhs(solver);
+        auto rhs = *bound;
 
         sum_t lhs = 0;
-        for (auto [co, var] : T::constraint_) {
+        for (auto [co, var] : constraint_) {
             auto &vs = solver.var_state(var);
             if (!vs.is_assigned()) {
                 throw std::logic_error("variable is not assigned");
@@ -107,15 +103,15 @@ template <bool tagged, typename T> class SumConstraintStateImpl final : public T
             lhs += static_cast<sum_t>(co) * vs.lower_bound();
         }
 
-        if (T::marked_inactive()) {
-            if (lhs > T::upper_bound_) {
+        if (marked_inactive()) {
+            if (lhs > upper_bound_) {
                 throw std::logic_error("invalid solution");
             }
         } else {
-            if (lhs != T::upper_bound_) {
+            if (lhs != upper_bound_) {
                 throw std::logic_error("invalid solution");
             }
-            if (lhs > T::lower_bound_) {
+            if (lhs > lower_bound_) {
                 throw std::logic_error("invalid solution");
             }
         }
@@ -139,12 +135,13 @@ template <bool tagged, typename T> class SumConstraintStateImpl final : public T
     //!
     //! The function returns False if propagation fails, True otherwise.
     [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc, bool check_state) -> bool override {
-        if (!T::has_rhs(solver)) {
+        auto bound = get_rhs_(solver);
+        if (!bound.has_value()) {
             return true;
         }
+        auto rhs = *bound;
         auto ass = cc.assignment();
-        auto rhs = T::rhs(solver);
-        auto clit = T::constraint_.literal();
+        auto clit = constraint_.literal();
 
         // Note: this has a noticeable cost because of the shortcuts below
         if (check_state) {
@@ -153,11 +150,11 @@ template <bool tagged, typename T> class SumConstraintStateImpl final : public T
         assert(!ass.is_false(clit));
 
         // skip constraints that cannot become false
-        if (T::upper_bound_ <= rhs) {
+        if (upper_bound_ <= rhs) {
             solver.mark_inactive(*this);
             return true;
         }
-        auto slack = rhs - T::lower_bound_;
+        auto slack = rhs - lower_bound_;
 
         // this is necessary to correctly handle empty constraints (and do
         // propagation of false constraints)
@@ -165,7 +162,7 @@ template <bool tagged, typename T> class SumConstraintStateImpl final : public T
             auto &reason = solver.temp_reason();
 
             // add reason literals
-            for (auto [co, var] : T::constraint_) {
+            for (auto [co, var] : constraint_) {
                 auto &vs = solver.var_state(var);
 
                 // calculate reason literal
@@ -190,7 +187,7 @@ template <bool tagged, typename T> class SumConstraintStateImpl final : public T
         if (!ass.is_true(clit)) {
             return true;
         }
-        for (auto [co_r, var_r] : T::constraint_) {
+        for (auto [co_r, var_r] : constraint_) {
             auto &vs_r = solver.var_state(var_r);
             lit_t lit_r = 0;
             sum_t delta_r = 0;
@@ -232,7 +229,7 @@ template <bool tagged, typename T> class SumConstraintStateImpl final : public T
                 if (!ass.is_fixed(-clit)) {
                     reason.emplace_back(-clit);
                 }
-                for (auto [co_a, var_a] : T::constraint_) {
+                for (auto [co_a, var_a] : constraint_) {
                     if (var_a == var_r) {
                         continue;
                     }
@@ -272,13 +269,35 @@ template <bool tagged, typename T> class SumConstraintStateImpl final : public T
         return true;
     }
 
+  protected:
+    LinearConstraintState(LinearConstraintState const &) = default;
+
+    T &constraint_;        // NOLINT
+    sum_t lower_bound_{0}; // NOLINT
+    sum_t upper_bound_{0}; // NOLINT
+
   private:
-    SumConstraintStateImpl(SumConstraintStateImpl const &x) : T{x} {}
+    //! Get the right-hand-side if there is any.
+    [[nodiscard]] auto get_rhs_(Solver &solver) const -> std::optional<val_t> {
+        if constexpr (tagged) {
+            auto bound = solver.minimize_bound();
+            if (!bound.has_value()) {
+                return std::nullopt;
+            }
+            if (MIN_VAL > *bound || *bound > MAX_VAL) {
+                throw std::overflow_error("bound value out of range");
+            }
+            return static_cast<val_t>(*bound);
+        } else {
+            static_cast<void>(solver);
+            return constraint_.rhs();
+        }
+    }
 
     void check_state_(Solver &solver) {
         sum_t lower = 0;
         sum_t upper = 0;
-        for (auto [co, var] : T::constraint_) {
+        for (auto [co, var] : constraint_) {
             auto &vs = solver.var_state(var);
             if (co > 0) {
                 lower += static_cast<sum_t>(co) * vs.lower_bound();
@@ -288,10 +307,10 @@ template <bool tagged, typename T> class SumConstraintStateImpl final : public T
                 upper += static_cast<sum_t>(co) * vs.lower_bound();
             }
         }
-        if (lower != T::lower_bound_) {
+        if (lower != lower_bound_) {
             throw std::logic_error("invalid lower bound");
         }
-        if (upper != T::upper_bound_) {
+        if (upper != upper_bound_) {
             throw std::logic_error("invalid lower bound");
         }
         if (lower > upper) {
@@ -394,20 +413,22 @@ template <bool tagged, typename T> class SumConstraintStateImpl final : public T
     }
 };
 
-//! A translateable constraint state.
-class SumConstraintState : public AbstractConstraintState {
+//! Capture the state of a sum constraint.
+class SumConstraintState final : public LinearConstraintState<SumConstraint> {
   public:
-    friend class SumConstraintStateImpl<false, SumConstraintState>;
+    using LinearConstraintState::LinearConstraintState;
 
-    SumConstraintState(SumConstraintState &&) = delete;
+    [[nodiscard]] auto copy() const -> UniqueConstraintState override {
+        return UniqueConstraintState{new SumConstraintState(*this)};
+    }
 
     //! Translate a constraint to clauses or weight constraints.
     [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc, ConstraintVec &added)
-        -> std::pair<bool, bool> final {
+        -> std::pair<bool, bool> override {
         static_cast<void>(added);
         auto ass = cc.assignment();
 
-        sum_t rhs = this->rhs(solver);
+        sum_t rhs = constraint_.rhs();
         if (ass.is_false(constraint_.literal()) || upper_bound_ <= rhs) {
             return {true, true};
         }
@@ -433,30 +454,14 @@ class SumConstraintState : public AbstractConstraintState {
     }
 
   private:
-    explicit SumConstraintState(SumConstraint &constraint) : constraint_{constraint} {}
-
-    SumConstraintState(SumConstraintState const &x)
-        : AbstractConstraintState{} // NOLINT
-          ,
-          constraint_{x.constraint_}, lower_bound_{x.lower_bound_}, upper_bound_{x.upper_bound_},
-          inactive_level_{x.inactive_level_}, todo_{x.todo_} {}
-
-    [[nodiscard]] static constexpr auto has_rhs(Solver &solver) -> bool {
-        static_cast<void>(solver);
-        return true;
-    }
-
-    [[nodiscard]] auto rhs(Solver &solver) const -> val_t {
-        static_cast<void>(solver);
-        return constraint_.rhs();
-    }
+    SumConstraintState(SumConstraintState const &) = default;
 
     //! Estimate the size of the translation in terms of the number of literals
     //! necessary for the weight constraint.
     auto literal_variable_ratio_(Solver &solver) const -> double {
         sum_t n = 0;
         sum_t estimate = 0;
-        sum_t slack = rhs(solver) - lower_bound_;
+        sum_t slack = static_cast<sum_t>(constraint_.rhs()) - lower_bound_;
         for (auto [co, var] : constraint_) {
             auto &vs = solver.var_state(var);
             if (vs.lower_bound() != vs.upper_bound()) {
@@ -695,23 +700,16 @@ class SumConstraintState : public AbstractConstraintState {
 
         return true;
     }
-
-    SumConstraint &constraint_; // NOLINT
-    sum_t lower_bound_{0};
-    sum_t upper_bound_{0};
-    level_t inactive_level_{0};
-    bool todo_{false};
 };
 
-//! A translateable constraint state.
-class MinimizeConstraintState : public AbstractConstraintState {
+//! Capture the state of a minimize constraint.
+class MinimizeConstraintState final : public LinearConstraintState<MinimizeConstraint> {
   public:
-    friend class SumConstraintStateImpl<true, MinimizeConstraintState>;
+    using LinearConstraintState::LinearConstraintState;
 
-    MinimizeConstraintState(MinimizeConstraintState &&x) = delete;
-    auto operator=(MinimizeConstraintState const &x) -> MinimizeConstraintState & = delete;
-    auto operator=(MinimizeConstraintState &&x) -> MinimizeConstraintState & = delete;
-    ~MinimizeConstraintState() override = default;
+    [[nodiscard]] auto copy() const -> UniqueConstraintState override {
+        return UniqueConstraintState{new MinimizeConstraintState(*this)};
+    }
 
     //! Get the number of literals required to translate the minimize constraint.
     [[nodiscard]] auto required_literals(Solver &solver) const -> int64_t {
@@ -725,7 +723,7 @@ class MinimizeConstraintState : public AbstractConstraintState {
 
     //! Translate the minimize constraint into clasp's minimize constraint.
     [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc, ConstraintVec &added)
-        -> std::pair<bool, bool> final {
+        -> std::pair<bool, bool> override {
         static_cast<void>(added);
 
         bool translate = solver.translate_minimize();
@@ -750,29 +748,7 @@ class MinimizeConstraintState : public AbstractConstraintState {
     }
 
   private:
-    explicit MinimizeConstraintState(MinimizeConstraint &constraint) : constraint_{constraint} {}
-
-    MinimizeConstraintState(MinimizeConstraintState const &x)
-        : AbstractConstraintState{} // NOLINT
-          ,
-          constraint_{x.constraint_}, lower_bound_{x.lower_bound_}, upper_bound_{x.upper_bound_},
-          inactive_level_{x.inactive_level_}, todo_{x.todo_} {}
-
-    [[nodiscard]] static auto has_rhs(Solver &solver) -> bool { return solver.minimize_bound().has_value(); }
-
-    [[nodiscard]] static auto rhs(Solver &solver) -> val_t {
-        auto ret = solver.minimize_bound().value_or(MAX_VAL);
-        if (MIN_VAL > ret || ret > MAX_VAL) {
-            throw std::overflow_error("bound value out of range");
-        }
-        return static_cast<val_t>(ret);
-    }
-
-    MinimizeConstraint &constraint_; // NOLINT
-    sum_t lower_bound_{0};
-    sum_t upper_bound_{0};
-    level_t inactive_level_{0};
-    bool todo_{false};
+    MinimizeConstraintState(MinimizeConstraintState const &) = default;
 };
 
 //! Capture the state of a distinct constraint.
@@ -1007,21 +983,6 @@ class DistinctConstraintState final : public AbstractConstraintState {
             }
         }
     }
-
-    [[nodiscard]] auto mark_todo(bool todo) -> bool override {
-        auto ret = todo_;
-        todo_ = todo;
-        return ret;
-    }
-
-    [[nodiscard]] auto marked_todo() const -> bool override { return todo_; }
-
-    [[nodiscard]] auto removable() -> bool override { return true; }
-
-  protected:
-    [[nodiscard]] auto inactive_level() const -> level_t override { return inactive_level_; }
-
-    void inactive_level(level_t level) override { inactive_level_ = level; }
 
   private:
     //! Introduce a variable and make it equal to the term.
@@ -1268,13 +1229,7 @@ class DistinctConstraintState final : public AbstractConstraintState {
         dirty_.clear();
     }
 
-    DistinctConstraintState(DistinctConstraintState const &x)
-        : AbstractConstraintState{} // NOLINT
-          ,
-          constraint_{x.constraint_}, assigned_{x.assigned_}, dirty_{x.dirty_}, todo_upper_{x.todo_upper_},
-          todo_lower_{x.todo_lower_}, in_dirty_{x.in_dirty_}, in_todo_upper_{x.in_todo_upper_},
-          in_todo_lower_{x.in_todo_lower_}, lower_{x.lower_}, upper_{x.upper_}, inactive_level_{x.inactive_level_},
-          todo_{x.todo_} {}
+    DistinctConstraintState(DistinctConstraintState const &) = default;
 
     DistinctConstraint &constraint_; // NOLINT
     // TODO: The members assigned_, dirty_, todo_upper_, todo_lower_,
@@ -1291,17 +1246,14 @@ class DistinctConstraintState final : public AbstractConstraintState {
     std::vector<bool> in_todo_lower_;
     std::set<std::pair<sum_t, uint32_t>> lower_;
     std::set<std::pair<sum_t, uint32_t>> upper_;
-    level_t inactive_level_{0};
-    bool todo_{false};
 };
 
 //! Capture the state of a nonlinear constraint.
-class NonlinearConstraintState : public AbstractConstraintState {
+class NonlinearConstraintState final : public AbstractConstraintState {
   public:
     explicit NonlinearConstraintState(NonlinearConstraint &constraint) : constraint_{constraint} {}
 
     NonlinearConstraintState() = delete;
-    NonlinearConstraintState(NonlinearConstraintState const &) = delete;
     NonlinearConstraintState(NonlinearConstraintState &&) = delete;
     auto operator=(NonlinearConstraintState const &) -> NonlinearConstraintState & = delete;
     auto operator=(NonlinearConstraintState &&) -> NonlinearConstraintState & = delete;
@@ -1331,7 +1283,7 @@ class NonlinearConstraintState : public AbstractConstraintState {
 
     //! Copy the constraint state (for another solver)
     [[nodiscard]] auto copy() const -> UniqueConstraintState override {
-        return UniqueConstraintState{new NonlinearConstraintState{constraint_, inactive_level_, todo_}};
+        return UniqueConstraintState{new NonlinearConstraintState(*this)};
     }
 
     //! Inform the solver about updated bounds of a variable.
@@ -1545,32 +1497,10 @@ class NonlinearConstraintState : public AbstractConstraintState {
         }
     }
 
-    //! Mark the constraint state as todo item.
-    auto mark_todo(bool todo) -> bool override {
-        auto ret = todo_;
-        todo_ = todo;
-        return ret;
-    }
-    //! Returns true if the constraint is marked as todo item.
-    [[nodiscard]] auto marked_todo() const -> bool override { return todo_; }
-
-    //! Returns true if the constraint is removable.
-    [[nodiscard]] auto removable() -> bool override { return true; }
-
-  protected:
-    //! Get the level on which the constraint became inactive.
-    [[nodiscard]] auto inactive_level() const -> level_t override { return inactive_level_; }
-
-    //! Set the level on which the constraint became inactive.
-    void inactive_level(level_t level) override { inactive_level_ = level; }
-
   private:
-    explicit NonlinearConstraintState(NonlinearConstraint &constraint, level_t inactive_level, bool todo)
-        : constraint_{constraint}, inactive_level_{inactive_level}, todo_{todo} {}
+    NonlinearConstraintState(NonlinearConstraintState const &) = default;
 
     NonlinearConstraint &constraint_;
-    level_t inactive_level_{0};
-    bool todo_{false};
 };
 
 //! Capture the state of a disjoint constraint.
@@ -1768,7 +1698,7 @@ class DisjointConstraintState final : public AbstractConstraintState {
     }
 
     DisjointConstraintState(DisjointConstraintState &&) = delete;
-    auto operator=(DisjointConstraintState const &) -> DistinctConstraintState & = delete;
+    auto operator=(DisjointConstraintState const &) -> DisjointConstraintState & = delete;
     auto operator=(DisjointConstraintState &&) -> DisjointConstraintState & = delete;
     ~DisjointConstraintState() override = default;
 
@@ -1839,43 +1769,22 @@ class DisjointConstraintState final : public AbstractConstraintState {
         }
     }
 
-    [[nodiscard]] auto mark_todo(bool todo) -> bool override {
-        auto ret = todo_;
-        todo_ = todo;
-        return ret;
-    }
-
-    [[nodiscard]] auto marked_todo() const -> bool override { return todo_; }
-
-    [[nodiscard]] auto removable() -> bool override { return true; }
-
-  protected:
-    [[nodiscard]] auto inactive_level() const -> level_t override { return inactive_level_; }
-
-    void inactive_level(level_t level) override { inactive_level_ = level; }
-
   private:
-    DisjointConstraintState(DisjointConstraintState const &x)
-        : AbstractConstraintState{} // NOLINT
-          ,
-          constraint_{x.constraint_}, intervals_{x.intervals_}, inactive_level_{x.inactive_level_},
-          force_update_{x.force_update_}, todo_{x.todo_} {}
+    DisjointConstraintState(DisjointConstraintState const &) = default;
 
     DisjointConstraint &constraint_; // NOLINT
     std::vector<Interval> intervals_;
-    level_t inactive_level_{0};
     bool force_update_{true};
-    bool todo_{false};
 };
 
 } // namespace
 
 auto SumConstraint::create_state() -> UniqueConstraintState {
-    return UniqueConstraintState{new SumConstraintStateImpl<false, SumConstraintState>{*this}};
+    return UniqueConstraintState{new SumConstraintState{*this}};
 }
 
 auto MinimizeConstraint::create_state() -> UniqueConstraintState {
-    return UniqueConstraintState{new SumConstraintStateImpl<true, MinimizeConstraintState>{*this}};
+    return UniqueConstraintState{new MinimizeConstraintState{*this}};
 }
 
 auto NonlinearConstraint::create_state() -> UniqueConstraintState {
