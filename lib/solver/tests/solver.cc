@@ -23,6 +23,7 @@
 // }}}
 
 #include "clingcon/solver.hh"
+#include "clingcon/constraints.hh"
 #include "clingcon/view.hh"
 
 #include <catch2/catch_test_macros.hpp>
@@ -99,6 +100,37 @@ TEST_CASE("varstate", "[varstate]") { // NOLINT
             REQUIRE(c == std::min(std::max(0, i - j + 1), i + n + 1));
         }
     }
+}
+
+TEST_CASE("check solution", "[solver]") {
+    auto config = Config{};
+    auto stats = SolverStatistics{};
+    auto solver = Solver{SolverConfig{config, 0}, stats};
+    auto x = solver.add_variable(2, 2);
+    auto y = solver.add_variable(-3, -3);
+    auto z = solver.add_variable(5, 5);
+    auto check = [&solver](AbstractConstraint &constraint) -> bool {
+        return constraint.create_state()->check_solution(solver);
+    };
+
+    // 2*2 - 3*(-3) = 13
+    REQUIRE(check(*SumConstraint::create(TRUE_LIT, 13, {{2, x}, {-3, y}}, true)));
+    REQUIRE(!check(*SumConstraint::create(TRUE_LIT, 12, {{2, x}, {-3, y}}, true)));
+    // -2*2*(-3) + 3*5 = 27
+    auto nonlinear = [&](val_t rhs) -> bool {
+        auto constraint = NonlinearConstraint{TRUE_LIT, -2, x, y, 3, z, rhs};
+        return check(constraint);
+    };
+    REQUIRE(nonlinear(27));
+    REQUIRE(!nonlinear(26));
+    // 2+3 = 5 and -(-3)+1 = 4
+    REQUIRE(check(*DistinctConstraint::create(TRUE_LIT, {{{{1, x}}, 3}, {{{-1, y}}, 1}, {{}, 6}}, true)));
+    REQUIRE(!check(*DistinctConstraint::create(TRUE_LIT, {{{{1, x}}, 3}, {{{1, z}}, 0}}, true)));
+    // the variables are the start of intervals with the given lengths
+    REQUIRE(check(*DisjointConstraint::create(TRUE_LIT, {{3, x}, {5, y}, {1, z}})));
+    REQUIRE(!check(*DisjointConstraint::create(TRUE_LIT, {{4, x}, {5, y}, {1, z}})));
+    // objectives do not restrict solutions
+    REQUIRE(check(*MinimizeConstraint::create(0, {{1, x}}, true)));
 }
 
 TEST_CASE("view", "[view]") {

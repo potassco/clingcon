@@ -93,40 +93,6 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         return true;
     }
 
-    void check_full(Solver &solver) override {
-        auto bound = get_rhs_(solver);
-        if (!bound.has_value()) {
-            return;
-        }
-        auto rhs = *bound;
-
-        sum_t lhs = 0;
-        for (auto [co, var] : constraint_) {
-            auto &vs = solver.var_state(var);
-            if (!vs.is_assigned()) {
-                throw std::logic_error("variable is not assigned");
-            }
-            lhs += static_cast<sum_t>(co) * vs.lower_bound();
-        }
-
-        if (marked_inactive()) {
-            if (lhs > upper_bound_) {
-                throw std::logic_error("invalid solution");
-            }
-        } else {
-            if (lhs != upper_bound_) {
-                throw std::logic_error("invalid solution");
-            }
-            if (lhs > lower_bound_) {
-                throw std::logic_error("invalid solution");
-            }
-        }
-
-        if (lhs > rhs) {
-            throw std::logic_error("invalid solution");
-        }
-    }
-
     //! This function propagates a constraint that became active because its
     //! associated literal became true or because the bound of one of its
     //! variables changed.
@@ -361,6 +327,14 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
   public:
     using LinearConstraintState::LinearConstraintState;
 
+    [[nodiscard]] auto check_solution(Solver const &solver) const -> bool override {
+        sum_t lhs = 0;
+        for (auto [co, var] : constraint_) {
+            lhs += static_cast<sum_t>(co) * solver.get_value(var);
+        }
+        return lhs <= constraint_.rhs();
+    }
+
     [[nodiscard]] auto copy() const -> UniqueConstraintState override {
         return UniqueConstraintState{new SumConstraintState(*this)};
     }
@@ -573,6 +547,13 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
   public:
     using LinearConstraintState::LinearConstraintState;
 
+    //! Objectives do not restrict the solutions.
+    //!
+    //! Note: There can be assignments exceeding the current bound because it only
+    //! applies if the step literal is true, which might not yet be assigned on
+    //! the top level.
+    [[nodiscard]] auto check_solution([[maybe_unused]] Solver const &solver) const -> bool override { return true; }
+
     [[nodiscard]] auto copy() const -> UniqueConstraintState override {
         return UniqueConstraintState{new MinimizeConstraintState(*this)};
     }
@@ -781,21 +762,15 @@ class DistinctConstraintState final : public AbstractConstraintState {
         return true;
     }
 
-    void check_full(Solver &solver) override {
+    [[nodiscard]] auto check_solution(Solver const &solver) const -> bool override {
         std::set<sum_t> values;
-        for (auto const &element : constraint_) {
+        return std::ranges::all_of(constraint_, [&](auto const &element) -> bool {
             sum_t value = element.fixed();
             for (auto [co, var] : element) {
-                auto &vs = solver.var_state(var);
-                if (!vs.is_assigned()) {
-                    throw std::logic_error("variable is not fully assigned");
-                }
-                value += static_cast<sum_t>(co) * vs.lower_bound();
+                value += static_cast<sum_t>(co) * solver.get_value(var);
             }
-            if (!values.emplace(value).second) {
-                throw std::logic_error("invalid distinct constraint");
-            }
-        }
+            return values.emplace(value).second;
+        });
     }
 
   private:
@@ -1185,22 +1160,13 @@ class NonlinearConstraintState final : public AbstractConstraintState {
         });
     }
 
-    //! Check if the solver meets the state invariants.
-    void check_full(Solver &solver) override {
-        // This function asserts that co_a*a*b + co_b*c <= rhs
-        auto &vs_x = solver.var_state(constraint_.var_x());
-        auto &vs_y = solver.var_state(constraint_.var_y());
-        nsum_t co_a = constraint_.co_a();
-        nsum_t lhs = co_a * vs_x.lower_bound() * vs_y.lower_bound();
+    [[nodiscard]] auto check_solution(Solver const &solver) const -> bool override {
+        auto lhs =
+            nsum_t{constraint_.co_a()} * solver.get_value(constraint_.var_x()) * solver.get_value(constraint_.var_y());
         if (constraint_.has_co_c()) {
-            auto const &vs_z = solver.var_state(constraint_.var_z());
-            nsum_t co_b = constraint_.co_b();
-            lhs += co_b * vs_z.lower_bound();
+            lhs += nsum_t{constraint_.co_b()} * solver.get_value(constraint_.var_z());
         }
-        nsum_t rhs = constraint_.rhs();
-        if (lhs > rhs) {
-            throw std::logic_error("invalid solution");
-        }
+        return lhs <= nsum_t{constraint_.rhs()};
     }
 
   private:
@@ -1481,17 +1447,16 @@ class DisjointConstraintState final : public AbstractConstraintState {
                                     intervals_.end());
     }
 
-    void check_full(Solver &solver) override {
-        IntervalSet<val_t> assignment;
-        for (auto [val, var] : constraint_) {
-            auto &vs = solver.var_state(var);
-            auto l = vs.lower_bound();
-            auto u = vs.upper_bound() + val;
-            if (assignment.intersects(l, u)) {
-                throw std::logic_error("invalid disjoint constraint");
+    [[nodiscard]] auto check_solution(Solver const &solver) const -> bool override {
+        IntervalSet<val_t> used;
+        for (auto [weight, var] : constraint_) {
+            auto value = solver.get_value(var);
+            if (used.intersects(value, value + weight)) {
+                return false;
             }
-            assignment.add(l, u);
+            used.add(value, value + weight);
         }
+        return true;
     }
 
   private:

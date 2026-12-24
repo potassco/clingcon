@@ -853,8 +853,8 @@ void Solver::check_full(AbstractClauseCreator &cc, bool check_solution) {
     if (check_solution) {
         auto ass = cc.assignment();
         for (auto [lit, cs] : lit2cs_) {
-            if (ass.is_true(lit)) {
-                cs->check_full(*this);
+            if (ass.is_true(lit) && !cs->check_solution(*this)) {
+                throw std::logic_error("invalid solution");
             }
         }
     }

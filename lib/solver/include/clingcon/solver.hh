@@ -110,8 +110,10 @@ class AbstractConstraintState {
     virtual void undo(val_t i, val_t diff) = 0;
     //! Propagates the constraint.
     [[nodiscard]] virtual auto propagate(Solver &solver, AbstractClauseCreator &cc, bool check_state) -> bool = 0;
-    //! Check if the solver meets the state invariants.
-    virtual void check_full(Solver &solver) = 0;
+    //! Check if the constraint is satisfied by the values of the variables.
+    //!
+    //! This function must only be called if all variables are assigned.
+    [[nodiscard]] virtual auto check_solution(Solver const &solver) const -> bool = 0;
 
     //! @}
 

@@ -15,6 +15,7 @@
 - fix nonlinear constraints (`&nsum`) that are not facts or have negative linear coefficients
 - fix an assertion failure with `--order-heuristic=max-chain`
 - fix solving again after a search with multiple threads has been interrupted
+- fix the verification of solutions, which could fail for constant objectives with multiple threads
 
 ## clingcon 5.2.2
 
