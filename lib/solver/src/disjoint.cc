@@ -280,14 +280,12 @@ class DisjointConstraintState final : public AbstractConstraintState {
         return UniqueConstraintState{new DisjointConstraintState(*this)};
     }
 
-    void undo([[maybe_unused]] val_t i, [[maybe_unused]] val_t diff) override { force_update_ = true; }
+    void undo([[maybe_unused]] val_t i) override { force_update_ = true; }
 
-    [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc, [[maybe_unused]] bool check_state)
-        -> bool override {
+    [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc) -> bool override {
         // Note: One could even track whole partitions but currently the
         // sorting does not dominate the runtime. Maybe this would change with
         // a fast O(n*log(n)) propagation algorithm.
-        // TODO: the state could still be checked...
 
         // Note: Bounds are only propagated if the constraint literal is true.
         // Hence, everything has to be propagated on the level where it became
@@ -296,6 +294,7 @@ class DisjointConstraintState final : public AbstractConstraintState {
         auto clit = constraint_.literal();
         bool force_update = force_update_ || (ass.is_true(clit) && ass.level(clit) == ass.decision_level());
         force_update_ = false;
+        solver.add_undo_watch(*this);
 
         sum_t length = 0;
         val_t weight = 0;

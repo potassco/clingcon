@@ -57,7 +57,9 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     }
 
     //! The constraint only has to be propagated if its lower bound changes.
-    [[nodiscard]] auto update(val_t i, val_t diff) -> bool override { return (i > 0) == (diff > 0); }
+    [[nodiscard]] auto update([[maybe_unused]] Solver &solver, val_t i, bool lower) -> bool override {
+        return (i > 0) == lower;
+    }
 
     //! This function propagates a constraint that became active because its
     //! associated literal became true or because the bound of one of its
@@ -72,8 +74,7 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     //! non-negative.
     //!
     //! The function returns False if propagation fails, True otherwise.
-    [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc, [[maybe_unused]] bool check_state)
-        -> bool override {
+    [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc) -> bool override {
         auto bound = get_rhs_(solver);
         if (!bound.has_value()) {
             return true;

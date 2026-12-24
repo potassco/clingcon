@@ -71,8 +71,7 @@ class NonlinearConstraintState final : public AbstractConstraintState {
     //! because the bound excludes an interval in the middle of the domain. Then,
     //! something can be propagated only if one end of the domain is excluded as
     //! well.
-    [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc, [[maybe_unused]] bool check_state)
-        -> bool override {
+    [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc) -> bool override {
 
         auto ass = cc.assignment();
         auto clit = constraint_.literal();

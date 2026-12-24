@@ -39,7 +39,8 @@ class Solver::Level {
     Level(Solver &solver, level_t level)
         : level_{level}, undo_lower_offset_{solver.lower_changes_.undo.size()},
           undo_upper_offset_{solver.upper_changes_.undo.size()}, inactive_offset_{solver.inactive_.size()},
-          removed_var_watches_offset_{solver.removed_var_watches_.size()} {}
+          removed_var_watches_offset_{solver.removed_var_watches_.size()},
+          undo_watches_offset_{solver.undo_watches_.size()} {}
 
     [[nodiscard]] auto level() const -> level_t { return level_; }
 
@@ -48,11 +49,7 @@ class Solver::Level {
         if (level_ > 0 && bound.push(level_)) {
             changes.undo.emplace_back(var);
         }
-        auto &diff = changes.diff[var];
-        if (diff == 0) {
-            changes.changed.emplace_back(var);
-        }
-        diff += value - bound.value();
+        changes.changed.emplace_back(var);
         bound.update(value);
     }
 
@@ -61,11 +58,11 @@ class Solver::Level {
     //!
     //! This also removes watches of constraints that became inactive on a lower
     //! level.
-    void update_constraints_(Solver &solver, var_t var, val_t diff) const {
+    void update_constraints_(Solver &solver, var_t var, bool lower) const {
         auto &watches = solver.var_watches_[var];
         erase_if(watches, [&](auto const &value_cs) -> auto {
             if (!value_cs.second->removable(level_)) {
-                if (value_cs.second->update(value_cs.first, diff)) {
+                if (value_cs.second->update(solver, value_cs.first, lower)) {
                     Level::mark_todo(solver, *value_cs.second);
                 }
                 return false;
@@ -73,6 +70,14 @@ class Solver::Level {
             solver.removed_var_watches_.emplace_back(var, value_cs.first, value_cs.second);
             return true;
         });
+    }
+
+    //! Inform the given constraint state when the level is backtracked.
+    void add_undo_watch(Solver &solver, AbstractConstraintState &cs, val_t i) const {
+        // Note: There is nothing to undo on the top level.
+        if (level_ > 0) {
+            solver.undo_watches_.emplace_back(i, &cs);
+        }
     }
 
     //! Mark a constraint state as inactive.
@@ -86,11 +91,9 @@ class Solver::Level {
     //! Add the given constraint state to the todo list if it is not yet
     //! contained.
     static void mark_todo(Solver &solver, AbstractConstraintState &cs) {
-        // Note: we have to enqueue only active constraints. When propagating
-        // (and if enabled) the state of the constraint is checked. For
-        // inactive constraints, the state is not updated once the watches were
-        // removed. If we would enqueue an inactive constraint, then the state
-        // check can fail.
+        // Note: We have to enqueue only active constraints. The states of
+        // inactive constraints are not updated once their watches have been
+        // removed. Hence, they must not be propagated.
         if (!cs.marked_inactive() && !cs.mark_todo(true)) {
             solver.todo_.emplace_back(&cs);
         }
@@ -105,6 +108,12 @@ class Solver::Level {
                      [](VarState &vs) -> Bound & { return vs.lower(); });
         undo_bounds_(solver, solver.upper_changes_, undo_upper_offset_,
                      [](VarState &vs) -> Bound & { return vs.upper(); });
+
+        // inform constraints that maintain a state
+        for (auto &[i, cs] : solver.undo_watches_ | std::views::drop(undo_watches_offset_)) {
+            cs->undo(i);
+        }
+        solver.undo_watches_.resize(undo_watches_offset_);
 
         // mark constraints as active again
         for (auto it = solver.inactive_.begin() + static_cast<ptrdiff_t>(inactive_offset_), ie = solver.inactive_.end();
@@ -154,6 +163,7 @@ class Solver::Level {
         assert(solver.lower_changes_.undo.empty() && master.lower_changes_.undo.empty());
         assert(solver.upper_changes_.undo.empty() && master.upper_changes_.undo.empty());
         assert(solver.removed_var_watches_.empty() && master.removed_var_watches_.empty());
+        assert(solver.undo_watches_.empty() && master.undo_watches_.empty());
 
         // copy bound changes
         solver.lower_changes_ = master.lower_changes_;
@@ -183,22 +193,11 @@ class Solver::Level {
     }
 
   private:
-    //! Restore the lower or upper bounds of variables and undo changes to the
-    //! states of constraints.
+    //! Restore the lower or upper bounds of variables.
     template <class F>
     static void undo_bounds_(Solver &solver, BoundChanges &changes, size_t offset, F const &get_bound) {
         for (auto var : changes.undo | std::views::drop(offset)) {
-            auto &bound = get_bound(solver.var_state(var));
-            auto value = bound.value();
-            bound.pop();
-            // Note: Constraints have not yet been informed about pending changes.
-            auto diff = value - bound.value() - changes.diff[var];
-            if (diff != 0) {
-                for (auto &[co, cs] : solver.var_watches_[var]) {
-                    cs->undo(co, diff);
-                }
-            }
-            changes.diff[var] = 0;
+            get_bound(solver.var_state(var)).pop();
         }
         changes.undo.resize(offset);
         changes.changed.clear();
@@ -210,6 +209,7 @@ class Solver::Level {
     size_t undo_upper_offset_;
     size_t inactive_offset_;
     size_t removed_var_watches_offset_;
+    size_t undo_watches_offset_;
 };
 
 //! Helper class to efficiently handle order literal lookups
@@ -287,8 +287,6 @@ void Solver::shrink_to_fit() {
         watches.shrink_to_fit();
     }
     var_watches_.shrink_to_fit();
-    lower_changes_.diff.shrink_to_fit();
-    upper_changes_.diff.shrink_to_fit();
     lit2cs_.rehash(0);
 }
 
@@ -322,8 +320,6 @@ auto Solver::add_variable(val_t min_int, val_t max_int) -> var_t {
     var_t idx = var2vs_.size();
     var2vs_.emplace_back(idx, min_int, max_int);
     var_watches_.emplace_back();
-    lower_changes_.diff.emplace_back(0);
-    upper_changes_.diff.emplace_back(0);
     return idx;
 }
 
@@ -444,6 +440,10 @@ auto Solver::add_fact_(VarState &vs, val_t value, bool truth) -> lit_t {
 void Solver::add_var_watch(var_t var, val_t i, AbstractConstraintState &cs) {
     assert(var < var_watches_.size());
     var_watches_[var].emplace_back(i, &cs);
+}
+
+void Solver::add_undo_watch(AbstractConstraintState &cs, val_t i) {
+    level_().add_undo_watch(*this, cs, i);
 }
 
 void Solver::mark_inactive(AbstractConstraintState &cs) {
@@ -726,8 +726,7 @@ auto Solver::check(AbstractClauseCreator &cc, bool check_state) -> bool {
         // update the bounds of the constraints and enqueue affected ones
         for (auto *changes : {&upper_changes_, &lower_changes_}) {
             for (auto var : changes->changed) {
-                lvl.update_constraints_(*this, var, changes->diff[var]);
-                changes->diff[var] = 0;
+                lvl.update_constraints_(*this, var, changes == &lower_changes_);
             }
             changes->changed.clear();
         }
@@ -740,7 +739,7 @@ auto Solver::check(AbstractClauseCreator &cc, bool check_state) -> bool {
         auto propagate = [&](AbstractConstraintState *cs) -> bool {
             if (ass.is_false(cs->constraint().literal())) {
                 lvl.mark_inactive(*this, *cs);
-            } else if (!cs->removable(lvl.level()) && !cs->propagate(*this, cc, check_state)) {
+            } else if (!cs->removable(lvl.level()) && !cs->propagate(*this, cc)) {
                 return false;
             }
             cs->mark_todo(false);

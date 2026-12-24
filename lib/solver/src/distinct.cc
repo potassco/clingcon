@@ -144,15 +144,17 @@ class DistinctConstraintState final : public AbstractConstraintState {
 
     //! Add an element whose bound has changed to the todo list and mark it as
     //! dirty.
-    [[nodiscard]] auto update(val_t i, val_t diff) -> bool override {
+    [[nodiscard]] auto update(Solver &solver, val_t i, bool lower) -> bool override {
         uint32_t idx = std::abs(i) - 1;
 
         dirty_.add(idx);
-        // Note: The lower bound of the element changes if the coefficient and
-        // the difference have the same sign. Otherwise, it is the upper bound.
+        solver.add_undo_watch(*this, static_cast<val_t>(idx));
+        // Note: The lower bound of the element changes if the lower bound of a
+        // variable with a positive coefficient or the upper bound of a variable
+        // with a negative coefficient changes. Otherwise, it is the upper bound.
         // Terms over multiple variables can also become unit if the other bound
         // changes.
-        bool is_lower = (i > 0) == (diff > 0);
+        bool is_lower = (i > 0) == lower;
         bool is_unit = constraint_[idx].size() == 1;
         if (is_lower || !is_unit) {
             lower_.todo.add(idx);
@@ -163,15 +165,13 @@ class DistinctConstraintState final : public AbstractConstraintState {
         return true;
     }
 
-    void undo(val_t i, [[maybe_unused]] val_t diff) override {
-        dirty_.add(std::abs(i) - 1);
+    void undo(val_t i) override {
+        dirty_.add(i);
         clear_todo_();
     }
 
     //! See `propagate_` for examples what is propagated.
-    [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc, [[maybe_unused]] bool check_state)
-        -> bool override {
-        // TODO: the state could still be checked...
+    [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc) -> bool override {
         update_(solver);
 
         // Note: Bounds are only propagated if the constraint literal is true.

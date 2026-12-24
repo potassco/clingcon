@@ -115,18 +115,24 @@ class AbstractConstraintState {
     //! @name Functions for Constraint Propagation
     //! @{
 
-    //! Inform the solver about updated bounds of a variable.
+    //! Inform the constraint that a bound of a variable changed.
     //!
-    //! Value i depends on the value passed when registering the watch and diff
-    //! is the change to the bound of the watched variable. The function returns
-    //! whether the constraint has to be propagated, which is the default.
-    [[nodiscard]] virtual auto update([[maybe_unused]] val_t i, [[maybe_unused]] val_t diff) -> bool { return true; }
-    //! Similar to update but when the bound of a variable is backtracked.
+    //! Value i is the value passed when registering the watch and lower
+    //! indicates whether the lower or upper bound of the watched variable
+    //! changed. The function returns whether the constraint has to be
+    //! propagated, which is the default.
+    [[nodiscard]] virtual auto update([[maybe_unused]] Solver &solver, [[maybe_unused]] val_t i,
+                                      [[maybe_unused]] bool lower) -> bool {
+        return true;
+    }
+    //! Inform the constraint that a level has been backtracked.
     //!
-    //! By default, there is no state to restore.
-    virtual void undo([[maybe_unused]] val_t i, [[maybe_unused]] val_t diff) {}
+    //! The function is called for each undo watch added on the level with the
+    //! value passed when registering the watch. By default, there is no state
+    //! to restore.
+    virtual void undo([[maybe_unused]] val_t i) {}
     //! Propagates the constraint.
-    [[nodiscard]] virtual auto propagate(Solver &solver, AbstractClauseCreator &cc, bool check_state) -> bool = 0;
+    [[nodiscard]] virtual auto propagate(Solver &solver, AbstractClauseCreator &cc) -> bool = 0;
     //! Check if the constraint is satisfied by the values of the variables.
     //!
     //! This function must only be called if all variables are assigned.
@@ -469,8 +475,7 @@ class Solver {
 
     //! Changes to either the lower or upper bounds of variables.
     struct BoundChanges {
-        std::vector<val_t> diff;    //!< changes since the last check call for each variable
-        std::vector<var_t> changed; //!< variables that changed since the last check call
+        std::vector<var_t> changed; //!< variables that changed since the last check call (possibly with duplicates)
         std::vector<var_t> undo;    //!< variables whose bound has to be restored when backtracking
     };
 
@@ -545,6 +550,12 @@ class Solver {
     //! The integer `i` is additional information passed to the constraint
     //! state upon notification.
     void add_var_watch(var_t var, val_t i, AbstractConstraintState &cs);
+
+    //! Inform the given constraint state when the current level is backtracked.
+    //!
+    //! The integer `i` is additional information passed to the constraint
+    //! state upon notification.
+    void add_undo_watch(AbstractConstraintState &cs, val_t i = 0);
 
     //! Mark a constraint state as inactive.
     void mark_inactive(AbstractConstraintState &cs);
@@ -783,6 +794,9 @@ class Solver {
     //! List of variable/coefficient/constraint triples that have been removed
     //! from Solver::var_watches_.
     std::vector<std::tuple<var_t, val_t, AbstractConstraintState *>> removed_var_watches_;
+    //! Constraint states to inform when backtracking together with constraint
+    //! specific integer values.
+    std::vector<std::pair<val_t, AbstractConstraintState *>> undo_watches_;
     //! Reason vector to avoid unnecessary allocations.
     std::vector<lit_t> temp_reason_;
     //! Offset to speed up Solver::check_full.
