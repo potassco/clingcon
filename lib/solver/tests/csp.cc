@@ -529,6 +529,27 @@ TEST_CASE_METHOD(Fixture, "large values", "[solving]") {
         REQUIRE(check(0));
         REQUIRE(!check(1));
     }
+    SECTION("extend translated objectives") {
+        // once translated, objectives cannot be extended with constants
+        // exceeding the range supported by clasp
+        auto ctl = Clingo::Control{lib, {"0"}};
+        auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
+        prp.config().set_translate_minimize(std::numeric_limits<uint32_t>::max());
+        ctl.parse_string(THEORY);
+        ctl.parse_string("&dom{0..2} = x. &minimize{ x }."
+                         "#program step. &dom{100000..100002} = y. &minimize{ 100000*y }.");
+        ctl.ground();
+        REQUIRE(ctl.solve().satisfiable());
+        REQUIRE(!prp.has_minimize());
+        std::string message;
+        try {
+            ctl.ground({{"step", {}}});
+            static_cast<void>(ctl.solve().satisfiable());
+        } catch (std::exception const &e) {
+            message = e.what();
+        }
+        REQUIRE(message.find("values too large to extend translated objective") != std::string::npos);
+    }
 }
 
 TEST_CASE_METHOD(Fixture, "conditional sum", "[solving]") {

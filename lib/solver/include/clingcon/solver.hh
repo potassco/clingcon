@@ -85,6 +85,8 @@ class AbstractConstraintState {
   public:
     AbstractConstraintState() = default;
     AbstractConstraintState(AbstractConstraintState &&) = delete;
+    auto operator=(AbstractConstraintState const &) -> AbstractConstraintState & = delete;
+    auto operator=(AbstractConstraintState &&) -> AbstractConstraintState & = delete;
     virtual ~AbstractConstraintState() = default;
 
     virtual void destroy() { delete this; }
@@ -116,10 +118,13 @@ class AbstractConstraintState {
     //! Inform the solver about updated bounds of a variable.
     //!
     //! Value i depends on the value passed when registering the watch and diff
-    //! is the change to the bound of the watched variable.
-    [[nodiscard]] virtual auto update(val_t i, val_t diff) -> bool = 0;
+    //! is the change to the bound of the watched variable. The function returns
+    //! whether the constraint has to be propagated, which is the default.
+    [[nodiscard]] virtual auto update([[maybe_unused]] val_t i, [[maybe_unused]] val_t diff) -> bool { return true; }
     //! Similar to update but when the bound of a variable is backtracked.
-    virtual void undo(val_t i, val_t diff) = 0;
+    //!
+    //! By default, there is no state to restore.
+    virtual void undo([[maybe_unused]] val_t i, [[maybe_unused]] val_t diff) {}
     //! Propagates the constraint.
     [[nodiscard]] virtual auto propagate(Solver &solver, AbstractClauseCreator &cc, bool check_state) -> bool = 0;
     //! Check if the constraint is satisfied by the values of the variables.

@@ -56,10 +56,6 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
 
   public:
     explicit LinearConstraintState(T &constraint) : constraint_{constraint} {}
-    LinearConstraintState(LinearConstraintState &&) = delete;
-    auto operator=(LinearConstraintState const &) -> LinearConstraintState & = delete;
-    auto operator=(LinearConstraintState &&) -> LinearConstraintState & = delete;
-    ~LinearConstraintState() override = default;
 
     // Note: Bounds of minimize constraints change between solve calls.
     [[nodiscard]] auto removable() const -> bool override { return !tagged; }
@@ -161,19 +157,16 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     }
 
   protected:
-    LinearConstraintState(LinearConstraintState const &) = default;
-
     T &constraint_;        // NOLINT
     sum_t lower_bound_{0}; // NOLINT
     sum_t upper_bound_{0}; // NOLINT
 
   private:
     //! Get the right-hand-side if there is any.
-    [[nodiscard]] auto get_rhs_(Solver &solver) const -> std::optional<sum_t> {
+    [[nodiscard]] auto get_rhs_([[maybe_unused]] Solver &solver) const -> std::optional<sum_t> {
         if constexpr (tagged) {
             return solver.minimize_bound();
         } else {
-            static_cast<void>(solver);
             return constraint_.rhs();
         }
     }
@@ -184,7 +177,7 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
             throw std::logic_error("invalid lower bound");
         }
         if (upper != upper_bound_) {
-            throw std::logic_error("invalid lower bound");
+            throw std::logic_error("invalid upper bound");
         }
         if (lower > upper) {
             throw std::logic_error("lower bound exceeds upper bound");
@@ -333,9 +326,8 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
     }
 
     //! Translate a constraint to clauses or weight constraints.
-    [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc, ConstraintVec &added)
-        -> Translation override {
-        static_cast<void>(added);
+    [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc,
+                                 [[maybe_unused]] ConstraintVec &added) -> Translation override {
         auto ass = cc.assignment();
 
         sum_t rhs = constraint_.rhs();
@@ -354,7 +346,7 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
             return weight_translate_(solver, cc, lower) ? Translation::remove : Translation::conflict;
         }
         bool translate = cc.statistics().translate_clauses < config.clause_limit_total() &&
-                         clause_estimate_(solver, lower, upper, safe_cast<sum_t>(config.clause_limit()));
+                         clause_estimate_(solver, lower, upper, config.clause_limit());
         if (translate) {
             if (!clause_translate_(solver, cc, lower, upper, config.literals_only)) {
                 return Translation::conflict;
@@ -366,8 +358,6 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
     }
 
   private:
-    SumConstraintState(SumConstraintState const &) = default;
-
     //! Call the given function with the views, coefficients, and value ranges
     //! relevant for the translation to a weight constraint.
     //!
@@ -573,22 +563,25 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
     }
 
     //! Translate the minimize constraint into clasp's minimize constraint.
-    [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc, ConstraintVec &added)
-        -> Translation override {
-        static_cast<void>(added);
+    [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc,
+                                 [[maybe_unused]] ConstraintVec &added) -> Translation override {
 
         // Note: Once enabled, the objective always has to be translated.
         bool translate = config.translate_minimize() == std::numeric_limits<uint32_t>::max() ||
                          required_literals(solver) < config.translate_minimize();
-        if (!solver.translate_minimize() && (!translate || !weights_fit_(solver))) {
+        bool fits = weights_fit_(solver);
+        if (!solver.translate_minimize() && (!translate || !fits)) {
             return Translation::keep;
+        }
+        if (!fits) {
+            throw std::overflow_error("values too large to extend translated objective");
         }
 
         solver.enable_translate_minimize();
         cc.add_minimize(TRUE_LIT, -constraint_.adjust(), 0);
         for (auto [co, var] : constraint_) {
             auto &vs = solver.var_state(var);
-            cc.add_minimize(TRUE_LIT, safe_mul(co, vs.min_bound()), 0);
+            cc.add_minimize(TRUE_LIT, co * vs.min_bound(), 0);
             for (auto value = vs.min_bound(); value < vs.max_bound(); ++value) {
                 cc.add_minimize(-solver.get_literal(cc, vs, value), co, 0);
             }
@@ -598,8 +591,6 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
     }
 
   private:
-    MinimizeConstraintState(MinimizeConstraintState const &) = default;
-
     //! Check if the constant weights are in the range supported by clasp.
     auto weights_fit_(Solver &solver) const -> bool {
         return std::ranges::all_of(constraint_, [&solver](auto co_var) -> bool {
@@ -618,11 +609,6 @@ class DistinctConstraintState final : public AbstractConstraintState {
     explicit DistinctConstraintState(DistinctConstraint &constraint)
         : constraint_{constraint}, assigned_(constraint.size()), dirty_{constraint.size()}, lower_{constraint.size()},
           upper_{constraint.size()} {}
-
-    DistinctConstraintState(DistinctConstraintState &&) = delete;
-    auto operator=(DistinctConstraintState const &) -> DistinctConstraintState & = delete;
-    auto operator=(DistinctConstraintState &&) -> DistinctConstraintState & = delete;
-    ~DistinctConstraintState() override = default;
 
     auto constraint() -> DistinctConstraint & override { return constraint_; }
 
@@ -699,30 +685,11 @@ class DistinctConstraintState final : public AbstractConstraintState {
                 auto [fixed, co, var] = diff_elems[idx];
                 auto lit = TRUE_LIT;
                 if (var != INVALID_VAR) {
-                    // lit == var<=value && var>=value
-                    //     == var<=value && not var<=value-1
-                    auto &vs = solver.var_state(var);
-
-                    auto adjust = (value - fixed) / co;
-                    auto a = solver.get_literal(cc, vs, static_cast<val_t>(adjust));
-                    auto b = -solver.get_literal(cc, vs, static_cast<val_t>(adjust - 1));
-
-                    if (a == TRUE_LIT) {
-                        lit = b;
-                    } else if (b == TRUE_LIT) {
-                        lit = a;
-                    } else {
-                        lit = cc.add_literal();
-                        if (!cc.add_clause(std::to_array({-a, -b, lit}))) {
-                            return Translation::conflict;
-                        }
-                        if (!cc.add_clause(std::to_array({a, -lit}))) {
-                            return Translation::conflict;
-                        }
-                        if (!cc.add_clause(std::to_array({b, -lit}))) {
-                            return Translation::conflict;
-                        }
+                    auto equal = equal_(solver, cc, var, static_cast<val_t>((value - fixed) / co));
+                    if (!equal.has_value()) {
+                        return Translation::conflict;
                     }
+                    lit = *equal;
                 }
                 wlits.emplace_back(lit, 1);
             }
@@ -753,15 +720,15 @@ class DistinctConstraintState final : public AbstractConstraintState {
         return true;
     }
 
-    void undo(val_t i, val_t diff) override {
-        static_cast<void>(diff);
+    void undo(val_t i, [[maybe_unused]] val_t diff) override {
         dirty_.add(std::abs(i) - 1);
         clear_todo_();
     }
 
     //! See `propagate_` for examples what is propagated.
-    [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc, bool check_state) -> bool override {
-        static_cast<void>(check_state); // TODO: the state could still be checked...
+    [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc, [[maybe_unused]] bool check_state)
+        -> bool override {
+        // TODO: the state could still be checked...
         update_(solver);
 
         if (!propagate_todo_(solver, cc, lower_) || !propagate_todo_(solver, cc, upper_)) {
@@ -834,6 +801,31 @@ class DistinctConstraintState final : public AbstractConstraintState {
         IndexSet todo;                              //!< elements to propagate
     };
 
+    //! Get a literal that is true if and only if the variable has the given
+    //! value.
+    //!
+    //! Returns nothing in case of a conflict.
+    [[nodiscard]] static auto equal_(Solver &solver, InitClauseCreator &cc, var_t var, val_t value)
+        -> std::optional<lit_t> {
+        // lit == var<=value && var>=value
+        //     == var<=value && not var<=value-1
+        auto &vs = solver.var_state(var);
+        auto a = solver.get_literal(cc, vs, value);
+        auto b = -solver.get_literal(cc, vs, value - 1);
+        if (a == TRUE_LIT) {
+            return b;
+        }
+        if (b == TRUE_LIT) {
+            return a;
+        }
+        auto lit = cc.add_literal();
+        if (!cc.add_clause(std::to_array({-a, -b, lit})) || !cc.add_clause(std::to_array({a, -lit})) ||
+            !cc.add_clause(std::to_array({b, -lit}))) {
+            return std::nullopt;
+        }
+        return lit;
+    }
+
     //! Introduce a variable and make it equal to the term.
     [[nodiscard]] auto var_(Config const &config, Solver &solver, uint32_t idx, ConstraintVec &added) -> DiffElement {
         auto [lower, upper] = assigned_[idx];
@@ -841,7 +833,8 @@ class DistinctConstraintState final : public AbstractConstraintState {
 
         assert(!elements.empty());
         if (elements.size() == 1) {
-            return {elements.fixed(), elements.begin()->first, elements.begin()->second};
+            auto [co, var] = *elements.begin();
+            return {elements.fixed(), co, var};
         }
 
         auto var = solver.add_variable(static_cast<val_t>(lower), static_cast<val_t>(upper));
@@ -1032,8 +1025,6 @@ class DistinctConstraintState final : public AbstractConstraintState {
         dirty_.clear();
     }
 
-    DistinctConstraintState(DistinctConstraintState const &) = default;
-
     DistinctConstraint &constraint_; // NOLINT
     // TODO: The members assigned_, dirty_, and the sets of enqueued elements
     // have predetermined sizes and can be packed into contiguous memory. Maybe
@@ -1053,18 +1044,12 @@ class NonlinearConstraintState final : public AbstractConstraintState {
     //!
     //! This function must only be called if there is a linear term.
     template <class F> auto visit_z_(Solver &solver, F &&f) const -> decltype(auto) {
-        assert(constraint_.has_co_c());
+        assert(constraint_.has_var_z());
         return with_view(solver.var_state(constraint_.var_z()), constraint_.co_b(), std::forward<F>(f));
     }
 
   public:
     explicit NonlinearConstraintState(NonlinearConstraint &constraint) : constraint_{constraint} {}
-
-    NonlinearConstraintState() = delete;
-    NonlinearConstraintState(NonlinearConstraintState &&) = delete;
-    auto operator=(NonlinearConstraintState const &) -> NonlinearConstraintState & = delete;
-    auto operator=(NonlinearConstraintState &&) -> NonlinearConstraintState & = delete;
-    ~NonlinearConstraintState() override = default;
 
     //! Get the associated nonlinear constraint.
     auto constraint() -> AbstractConstraint & override { return constraint_; }
@@ -1073,7 +1058,7 @@ class NonlinearConstraintState final : public AbstractConstraintState {
     void attach(Solver &solver) override {
         solver.add_var_watch(constraint_.var_x(), 0, *this);
         solver.add_var_watch(constraint_.var_y(), 1, *this);
-        if (constraint_.has_co_c()) {
+        if (constraint_.has_var_z()) {
             solver.add_var_watch(constraint_.var_z(), 2, *this);
         }
     }
@@ -1081,25 +1066,6 @@ class NonlinearConstraintState final : public AbstractConstraintState {
     //! Copy the constraint state (for another solver)
     [[nodiscard]] auto copy() const -> UniqueConstraintState override {
         return UniqueConstraintState{new NonlinearConstraintState(*this)};
-    }
-
-    //! Inform the solver about updated bounds of a variable.
-    //!
-    //! Value i depends on the value passed when registering the watch and diff
-    //! is the change to the bound of the watched variable.
-    [[nodiscard]] auto update(val_t i, val_t diff) -> bool override {
-        // Note: there is no need to calculate intermediate state because the
-        // bound propagation is constant time. The function simply returns true
-        // to enqueue the constraint for propagation.
-        static_cast<void>(i);
-        static_cast<void>(diff);
-        return true;
-    }
-
-    //! Similar to update but when the bound of a variable is backtracked.
-    void undo(val_t i, val_t diff) override {
-        static_cast<void>(i);
-        static_cast<void>(diff);
     }
 
     //! Propagates the constraint.
@@ -1111,8 +1077,8 @@ class NonlinearConstraintState final : public AbstractConstraintState {
     //! because the bound excludes an interval in the middle of the domain. Then,
     //! something can be propagated only if one end of the domain is excluded as
     //! well.
-    [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc, bool check_state) -> bool override {
-        static_cast<void>(check_state);
+    [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc, [[maybe_unused]] bool check_state)
+        -> bool override {
 
         auto ass = cc.assignment();
         auto clit = constraint_.literal();
@@ -1132,7 +1098,7 @@ class NonlinearConstraintState final : public AbstractConstraintState {
         if (lower_xy + lower_z > rhs) {
             auto &reason = solver.temp_reason();
             add_nonlinear_reason_(solver, cc, reason);
-            if (constraint_.has_co_c()) {
+            if (constraint_.has_var_z()) {
                 reason.emplace_back(visit_z_(
                     solver, [&](auto view, sum_t) -> lit_t { return view.get_literal(solver, cc, view.lower() - 1); }));
             }
@@ -1142,7 +1108,7 @@ class NonlinearConstraintState final : public AbstractConstraintState {
         }
 
         // bounds are only propagated if the constraint literal is true
-        if (!ass.is_true(clit) || !constraint_.has_co_c()) {
+        if (!ass.is_true(clit) || !constraint_.has_var_z()) {
             return true;
         }
 
@@ -1164,18 +1130,16 @@ class NonlinearConstraintState final : public AbstractConstraintState {
     [[nodiscard]] auto check_solution(Solver const &solver) const -> bool override {
         auto lhs =
             nsum_t{constraint_.co_a()} * solver.get_value(constraint_.var_x()) * solver.get_value(constraint_.var_y());
-        if (constraint_.has_co_c()) {
+        if (constraint_.has_var_z()) {
             lhs += nsum_t{constraint_.co_b()} * solver.get_value(constraint_.var_z());
         }
         return lhs <= nsum_t{constraint_.rhs()};
     }
 
   private:
-    NonlinearConstraintState(NonlinearConstraintState const &) = default;
-
     //! Calculate the bounds of the linear term.
     [[nodiscard]] auto linear_bounds_(Solver &solver) const -> std::pair<nsum_t, nsum_t> {
-        if (!constraint_.has_co_c()) {
+        if (!constraint_.has_var_z()) {
             return {0, 0};
         }
         return visit_z_(solver, [](auto view, sum_t co) -> std::pair<nsum_t, nsum_t> {
@@ -1389,11 +1353,6 @@ class DisjointConstraintState final : public AbstractConstraintState {
         }
     }
 
-    DisjointConstraintState(DisjointConstraintState &&) = delete;
-    auto operator=(DisjointConstraintState const &) -> DisjointConstraintState & = delete;
-    auto operator=(DisjointConstraintState &&) -> DisjointConstraintState & = delete;
-    ~DisjointConstraintState() override = default;
-
     auto constraint() -> DisjointConstraint & override { return constraint_; }
 
     void attach(Solver &solver) override {
@@ -1406,23 +1365,14 @@ class DisjointConstraintState final : public AbstractConstraintState {
         return UniqueConstraintState{new DisjointConstraintState(*this)};
     }
 
-    [[nodiscard]] auto update(val_t i, val_t diff) -> bool override {
-        static_cast<void>(i);
-        static_cast<void>(diff);
-        return true;
-    }
+    void undo([[maybe_unused]] val_t i, [[maybe_unused]] val_t diff) override { force_update_ = true; }
 
-    void undo(val_t i, val_t diff) override {
-        static_cast<void>(i);
-        static_cast<void>(diff);
-        force_update_ = true;
-    }
-
-    [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc, bool check_state) -> bool override {
+    [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc, [[maybe_unused]] bool check_state)
+        -> bool override {
         // Note: One could even track whole partitions but currently the
         // sorting does not dominate the runtime. Maybe this would change with
         // a fast O(n*log(n)) propagation algorithm.
-        static_cast<void>(check_state); // TODO: the state could still be checked...
+        // TODO: the state could still be checked...
 
         bool force_update = force_update_;
         force_update_ = false;
@@ -1452,8 +1402,6 @@ class DisjointConstraintState final : public AbstractConstraintState {
     }
 
   private:
-    DisjointConstraintState(DisjointConstraintState const &) = default;
-
     DisjointConstraint &constraint_; // NOLINT
     std::vector<Interval> intervals_;
     bool force_update_{true};
@@ -1473,39 +1421,18 @@ auto NonlinearConstraint::create_state() -> UniqueConstraintState {
     return UniqueConstraintState{new NonlinearConstraintState{*this}};
 }
 
-DistinctElement::DistinctElement(val_t fixed, size_t size, co_var_t *elements, bool sort)
-    : fixed_{fixed}, size_{static_cast<uint32_t>(size)}, elements_{elements} {
-
+DistinctElement::DistinctElement(CoVarVec co_vars, val_t fixed, bool sort)
+    : co_vars_{std::move(co_vars)}, fixed_{fixed} {
     if (sort) {
-        auto rng = std::span{elements_, size_};
-        std::ranges::sort(rng, [](auto a, auto b) { return std::abs(a.first) > std::abs(b.first); }); // NOLINT
+        std::ranges::sort(co_vars_, [](auto a, auto b) -> auto { return std::abs(a.first) > std::abs(b.first); });
     }
 }
 
-// class DistinctConstraint
-
-DistinctConstraint::DistinctConstraint(lit_t lit, Elements const &elements, bool sort)
-    : lit_{lit}, size_{static_cast<uint32_t>(elements.size())} {
-    auto *start = reinterpret_cast<unsigned char *>(elements_) + elements.size() * sizeof(DistinctElement); // NOLINT
-    auto *co_var_it = reinterpret_cast<co_var_t *>(start);                                                  // NOLINT
-    auto *element_it = elements_;                                                                           // NOLINT
-    for (auto const &element : elements) {
-        auto *co_var_ib = co_var_it;
-        for (auto const &co_var : element.first) {
-            new (co_var_it++) co_var_t{co_var}; // NOLINT
-        }
-        new (element_it++) DistinctElement{element.second, element.first.size(), co_var_ib, sort}; // NOLINT
+DistinctConstraint::DistinctConstraint(lit_t lit, Elements elements, bool sort) : lit_{lit} {
+    elements_.reserve(elements.size());
+    for (auto &[co_vars, fixed] : elements) {
+        elements_.emplace_back(std::move(co_vars), fixed, sort);
     }
-}
-
-auto DistinctConstraint::create(lit_t lit, Elements const &elements, bool sort)
-    -> std::unique_ptr<DistinctConstraint, Destroy> {
-    size_t size = sizeof(DistinctConstraint) + (elements.size() * sizeof(DistinctElement));
-    for (auto const &element : elements) {
-        size += element.first.size() * sizeof(co_var_t);
-    }
-    return std::unique_ptr<DistinctConstraint, Destroy>{new (operator new(size))
-                                                            DistinctConstraint(lit, elements, sort)};
 }
 
 auto DistinctConstraint::create_state() -> UniqueConstraintState {

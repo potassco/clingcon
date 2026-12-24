@@ -32,14 +32,6 @@
 #include <memory>
 #include <span>
 
-#ifdef _MSC_VER
-#pragma warning(push)
-#pragma warning(disable : 4200)
-#else
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wpedantic"
-#endif
-
 //! @file clingcon/constraints.hh
 //! Module implementing constraints.
 //!
@@ -155,7 +147,7 @@ class NonlinearConstraint final : public AbstractConstraint {
     //! Get the second variable of the nonlinear term.
     [[nodiscard]] auto var_y() const -> var_t { return var_y_; }
     //! Check if the constraint has a linear term.
-    [[nodiscard]] auto has_co_c() const -> bool { return co_b_ != 0; }
+    [[nodiscard]] auto has_var_z() const -> bool { return co_b_ != 0; }
     //! Get the coefficient of the linear term.
     [[nodiscard]] auto co_b() const -> val_t { return co_b_; }
     //! Get the variable of the linear term.
@@ -207,39 +199,36 @@ class MinimizeConstraint final : public CoVarConstraint<MinimizeConstraint> {
     val_t adjust_;
 };
 
+//! Class to capture terms of form `a_0*x_0 + ... + a_n * x_n + fixed` in
+//! distinct constraints.
 class DistinctElement {
   public:
-#ifdef _MSC_VER
-    DistinctElement() : fixed_{0}, size_{0}, elements_{nullptr} {}
-#endif
-    DistinctElement(val_t fixed, size_t size, co_var_t *elements, bool sort);
+    //! Create a term.
+    //!
+    //! If parameter sort is true, pairs are sorted by descending absolute values
+    //! of their coefficients.
+    DistinctElement(CoVarVec co_vars, val_t fixed, bool sort);
 
     //! Get the fixed part of the term.
     [[nodiscard]] auto fixed() const -> val_t { return fixed_; }
 
-    //! Check if the element is constant.
-    [[nodiscard]] auto empty() const -> bool { return size_ == 0; }
+    //! Check if the term is constant.
+    [[nodiscard]] auto empty() const -> bool { return co_vars_.empty(); }
 
-    //! Get the number of elements in the constraint.
-    [[nodiscard]] auto size() const -> size_t { return size_; }
+    //! Get the number of coefficient/variable pairs in the term.
+    [[nodiscard]] auto size() const -> size_t { return co_vars_.size(); }
 
-    //! Access the i-th element.
-    [[nodiscard]] auto operator[](size_t i) const -> co_var_t const & {
-        return elements_[i]; // NOLINT
-    }
+    //! Get an iterator to the first pair of the term.
+    [[nodiscard]] auto begin() const -> CoVarVec::const_iterator { return co_vars_.begin(); }
 
-    //! Pointer to the first element of the constraint.
-    [[nodiscard]] auto begin() const -> co_var_t * { return elements_; }
-
-    //! Pointer after the last element of the constraint.
-    [[nodiscard]] auto end() const -> co_var_t * {
-        return elements_ + size_; // NOLINT
-    }
+    //! Get an iterator after the last pair of the term.
+    [[nodiscard]] auto end() const -> CoVarVec::const_iterator { return co_vars_.end(); }
 
   private:
+    //! The coefficient/variable pairs of the term.
+    CoVarVec co_vars_;
+    //! The fixed part of the term.
     val_t fixed_;
-    uint32_t size_;
-    co_var_t *elements_;
 };
 
 //! Class to capture distinct constraints.
@@ -248,15 +237,10 @@ class DistinctConstraint final : public AbstractConstraint {
     using Elements = std::vector<std::pair<CoVarVec, val_t>>;
 
     //! Create a new distinct constraint.
-    [[nodiscard]] static auto create(lit_t lit, Elements const &elements, bool sort)
-        -> std::unique_ptr<DistinctConstraint, Destroy>;
-
-    void destroy() override {
-        DistinctConstraint::~DistinctConstraint();
-        operator delete(this);
+    [[nodiscard]] static auto create(lit_t lit, Elements elements, bool sort)
+        -> std::unique_ptr<DistinctConstraint, Destroy> {
+        return std::unique_ptr<DistinctConstraint, Destroy>{new DistinctConstraint(lit, std::move(elements), sort)};
     }
-
-    DistinctConstraint(DistinctConstraint &&) = delete;
 
     //! Create thread specific state for the constraint.
     [[nodiscard]] auto create_state() -> UniqueConstraintState override;
@@ -265,32 +249,24 @@ class DistinctConstraint final : public AbstractConstraint {
     [[nodiscard]] auto literal() const -> lit_t override { return lit_; }
 
     //! Get the number of elements in the constraint.
-    [[nodiscard]] auto size() const -> size_t { return size_; }
+    [[nodiscard]] auto size() const -> size_t { return elements_.size(); }
 
     //! Access the i-th element.
-    [[nodiscard]] auto operator[](size_t i) const -> DistinctElement const & {
-        return elements_[i]; // NOLINT
-    }
+    [[nodiscard]] auto operator[](size_t i) const -> DistinctElement const & { return elements_[i]; }
 
-    //! Pointer to the first element of the constraint.
-    [[nodiscard]] auto begin() const -> DistinctElement const * {
-        return elements_; // NOLINT
-    }
+    //! Get an iterator to the first element of the constraint.
+    [[nodiscard]] auto begin() const -> std::vector<DistinctElement>::const_iterator { return elements_.begin(); }
 
-    //! Pointer after the last element of the constraint.
-    [[nodiscard]] auto end() const -> DistinctElement const * {
-        return elements_ + size_; // NOLINT
-    }
+    //! Get an iterator after the last element of the constraint.
+    [[nodiscard]] auto end() const -> std::vector<DistinctElement>::const_iterator { return elements_.end(); }
 
   private:
-    DistinctConstraint(lit_t lit, Elements const &elements, bool sort);
+    DistinctConstraint(lit_t lit, Elements elements, bool sort);
 
     //! Solver literal associated with the constraint.
     lit_t lit_;
-    //! The elements of the distinct constraint.
-    uint32_t size_;
-    //! List of integer/string pairs representing coefficient and variable.
-    DistinctElement elements_[]; // NOLINT
+    //! The elements of the constraint.
+    std::vector<DistinctElement> elements_;
 };
 
 //! Class to capture disjoint constraints.
@@ -319,9 +295,3 @@ class DisjointConstraint final : public CoVarConstraint<DisjointConstraint> {
 };
 
 } // namespace Clingcon
-
-#ifdef _MSC_VER
-#pragma warning(pop)
-#else
-#pragma GCC diagnostic pop
-#endif
