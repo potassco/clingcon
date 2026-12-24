@@ -30,8 +30,10 @@
 #include <clingcon/interval_set.hh>
 #include <clingcon/statistics.hh>
 #include <clingcon/types.hh>
+#include <functional>
 #include <map>
 #include <unordered_map>
+#include <variant>
 
 //! @file clingcon/solver.hh
 //! This module implements a CSP solver for thread-specific propagation and
@@ -160,7 +162,7 @@ template <class T> void Destroy::operator()(T *x) const {
     x->destroy();
 }
 
-// NOLINTBEGIN(cppcoreguidelines-pro-type-union-access,performance-unnecessary-value-param)
+// NOLINTBEGIN(performance-unnecessary-value-param)
 
 //! Class to facilitate handling order literals associated with an integer
 //! variable.
@@ -177,7 +179,6 @@ class VarState {
     template <typename F, typename It>
     using RetType =
         std::invoke_result_t<F, It, It, std::function<lit_t(It)>, std::function<val_t(It)>, std::function<void(It)>>;
-    static constexpr val_t unused = std::numeric_limits<val_t>::min();
 
   public:
     using OrderLiteral = std::pair<lit_t, val_t>;
@@ -185,102 +186,10 @@ class VarState {
 
     //! Create an initial state for the given variable.
     //!
-    //! Initially, the state should have  a lower bound of `Config::min_int`
-    //! and an upper bound of `Config::max_int` and is associated with no
-    //! variables.
-    VarState() = delete;
+    //! Initially, the state has the given bounds and is associated with no
+    //! literals.
     VarState(var_t var, val_t lower_bound, val_t upper_bound)
-        : var_{var}, lower_bound_{lower_bound}, upper_bound_{upper_bound} {
-        new (&litmap_) OrderMap();
-    }
-
-    VarState(VarState const &x)
-        : var_{x.var_}, lower_bound_{x.lower_bound_}, upper_bound_{x.upper_bound_}, offset_{x.offset_},
-          lower_bound_stack_{x.lower_bound_stack_}, upper_bound_stack_{x.upper_bound_stack_} {
-        if (offset_ == unused) {
-            new (&litmap_) OrderMap(x.litmap_);
-        } else {
-            new (&litvec_) OrderVec(x.litvec_);
-        }
-    }
-
-    VarState(VarState &&x) noexcept
-        : var_{x.var_}, lower_bound_{x.lower_bound_}, upper_bound_{x.upper_bound_}, offset_{x.offset_},
-          lower_bound_stack_{std::move(x.lower_bound_stack_)}, upper_bound_stack_{std::move(x.upper_bound_stack_)} {
-        if (offset_ == unused) {
-            new (&litmap_) OrderMap(std::move(x.litmap_));
-        } else {
-            new (&litvec_) OrderVec(std::move(x.litvec_));
-        }
-    }
-
-    auto operator=(VarState const &x) -> VarState & {
-        var_ = x.var_;
-        lower_bound_ = x.lower_bound_;
-        upper_bound_ = x.upper_bound_;
-        lower_bound_stack_ = x.lower_bound_stack_;
-        upper_bound_stack_ = x.upper_bound_stack_;
-        if (x.offset_ == unused) {
-            if (offset_ != unused) {
-                litvec_.~OrderVec();
-                new (&litmap_) OrderMap();
-            }
-            offset_ = unused;
-            litmap_ = x.litmap_;
-        } else {
-            if (offset_ == unused) {
-                litmap_.~OrderMap();
-                new (&litvec_) OrderVec(x.litvec_);
-            }
-            offset_ = x.offset_;
-            litvec_ = x.litvec_;
-        }
-        return *this;
-    }
-
-    auto operator=(VarState &&x) noexcept -> VarState & {
-        var_ = x.var_;
-        lower_bound_ = x.lower_bound_;
-        upper_bound_ = x.upper_bound_;
-        lower_bound_stack_ = std::move(x.lower_bound_stack_);
-        upper_bound_stack_ = std::move(x.upper_bound_stack_);
-        if (x.offset_ == unused) {
-            if (offset_ == unused) {
-                litmap_ = std::move(x.litmap_);
-            } else {
-                litvec_.~OrderVec();
-                new (&litmap_) OrderMap(std::move(x.litmap_));
-            }
-        } else {
-            if (offset_ == unused) {
-                litmap_.~OrderMap();
-                new (&litvec_) OrderVec(std::move(x.litvec_));
-            } else {
-                litvec_ = std::move(x.litvec_);
-            }
-        }
-        offset_ = x.offset_;
-        return *this;
-    }
-
-    ~VarState() {
-        if (offset_ == unused) {
-            litmap_.~OrderMap();
-        } else {
-            litvec_.~OrderVec();
-        }
-    }
-
-    //! Remove all literals associated with this state.
-    void reset(val_t min_int, val_t max_int) {
-        lower_bound_ = min_int;
-        upper_bound_ = max_int;
-        lower_bound_stack_.clear();
-        upper_bound_stack_.clear();
-        litmap_.clear();
-        litvec_.clear();
-        offset_ = unused;
-    }
+        : var_{var}, lower_bound_{lower_bound}, upper_bound_{upper_bound} {}
 
     //! @name Functions for Lower Bounds
     //! @{
@@ -333,7 +242,7 @@ class VarState {
         upper_bound_ = upper_bound_stack_.back().second;
         upper_bound_stack_.pop_back();
     }
-    //! Get the smallest possible value the variable can take.
+    //! Get the largest possible value the variable can take.
     [[nodiscard]] auto max_bound() const -> val_t {
         return upper_bound_stack_.empty() ? upper_bound_ : upper_bound_stack_.front().second;
     }
@@ -354,49 +263,39 @@ class VarState {
 
     //! Get a reference to an existing or newly created literal.
     [[nodiscard]] auto get_or_add_literal(val_t value) -> lit_t & {
-        if (offset_ == unused && !mogrify_()) {
-            return litmap_.emplace(value, 0).first->second;
+        if (auto *map = map_(); map != nullptr && !mogrify_(*map)) {
+            return map->emplace(value, 0).first->second;
         }
-        return litvec_[value - offset_];
+        return vec_()[value - offset_];
     }
 
     //! Determine if the given value is associated with an order literal.
     [[nodiscard]] auto has_literal(val_t value) const -> bool {
-        if (offset_ == unused) {
-            return litmap_.contains(value);
+        if (auto const *map = map_(); map != nullptr) {
+            return map->contains(value);
         }
-        return litvec_[value - offset_] != 0;
+        return vec_()[value - offset_] != 0;
     }
     //! Get the literal associated with the value.
-    [[nodiscard]] auto get_literal(val_t value) -> std::optional<lit_t> {
-        if (offset_ == unused) {
-            auto it = litmap_.find(value);
-            if (it != litmap_.end()) {
+    [[nodiscard]] auto get_literal(val_t value) const -> std::optional<lit_t> {
+        if (auto const *map = map_(); map != nullptr) {
+            if (auto it = map->find(value); it != map->end()) {
                 return it->second;
             }
-        } else {
-            auto ret = litvec_[value - offset_];
-            if (ret != 0) {
-                return ret;
-            }
+        } else if (auto lit = vec_()[value - offset_]; lit != 0) {
+            return lit;
         }
         return std::nullopt;
     }
 
     //! Set the literal of the given value.
-    void set_literal(val_t value, lit_t lit) {
-        if (offset_ == unused && !mogrify_()) {
-            litmap_[value] = lit;
-        } else {
-            litvec_[value - offset_] = lit;
-        }
-    }
+    void set_literal(val_t value, lit_t lit) { get_or_add_literal(value) = lit; }
     //! Unset the literal of the given value.
     void unset_literal(val_t value) {
-        if (offset_ == unused) {
-            litmap_.erase(value);
+        if (auto *map = map_(); map != nullptr) {
+            map->erase(value);
         } else {
-            litvec_[value - offset_] = 0;
+            vec_()[value - offset_] = 0;
         }
     }
 
@@ -407,107 +306,60 @@ class VarState {
 
     //! Traverse all literals.
     template <typename F> [[nodiscard]] auto with(F &&f) const {
-        if (offset_ == unused) {
-            return call_map_(std::forward<F>(f), litmap_.begin(), litmap_.end());
+        if (auto const *map = map_(); map != nullptr) {
+            return call_map_(std::forward<F>(f), map->begin(), map->end());
         }
-        return call_vec_(std::forward<F>(f), litvec_.begin(), litvec_.end());
+        return call_vec_(std::forward<F>(f), vec_().begin(), vec_().end());
     }
 
     //! Traverse literals preceding value.
     template <typename F> [[nodiscard]] auto with_lt(val_t value, F &&f) const -> RetType<F, ReverseIteratorVec> {
-        if (offset_ == unused) {
-            return call_map_(std::forward<F>(f), ReverseIteratorMap{litmap_.lower_bound(value)}, litmap_.rend());
+        if (auto const *map = map_(); map != nullptr) {
+            return call_map_(std::forward<F>(f), ReverseIteratorMap{map->lower_bound(value)}, map->rend());
         }
-        auto offset = std::min<val_t>(std::max(0, value - offset_), static_cast<val_t>(litvec_.size()));
-        return call_vec_(std::forward<F>(f), ReverseIteratorVec{litvec_.begin() + offset}, litvec_.rend());
+        auto const &vec = vec_();
+        auto offset = std::min<val_t>(std::max(0, value - offset_), static_cast<val_t>(vec.size()));
+        return call_vec_(std::forward<F>(f), ReverseIteratorVec{vec.begin() + offset}, vec.rend());
     }
     //! Traverse literals preceding and including value.
     template <typename F> [[nodiscard]] auto with_le(val_t value, F &&f) const -> RetType<F, ReverseIteratorVec> {
-        if (offset_ == unused) {
-            return call_map_(std::forward<F>(f), ReverseIteratorMap{litmap_.upper_bound(value)}, litmap_.rend());
+        if (auto const *map = map_(); map != nullptr) {
+            return call_map_(std::forward<F>(f), ReverseIteratorMap{map->upper_bound(value)}, map->rend());
         }
-        auto offset = std::min<val_t>(std::max(0, value - offset_ + 1), static_cast<val_t>(litvec_.size()));
-        return call_vec_(std::forward<F>(f), ReverseIteratorVec{litvec_.begin() + offset}, litvec_.rend());
+        auto const &vec = vec_();
+        auto offset = std::min<val_t>(std::max(0, value - offset_ + 1), static_cast<val_t>(vec.size()));
+        return call_vec_(std::forward<F>(f), ReverseIteratorVec{vec.begin() + offset}, vec.rend());
     }
     //! Traverse literals succeeding value.
     template <typename F> [[nodiscard]] auto with_gt(val_t value, F &&f) const -> RetType<F, IteratorVec> {
-        if (offset_ == unused) {
-            return call_map_(std::forward<F>(f), litmap_.upper_bound(value), litmap_.end());
+        if (auto const *map = map_(); map != nullptr) {
+            return call_map_(std::forward<F>(f), map->upper_bound(value), map->end());
         }
-        auto offset = std::min<val_t>(std::max(0, value - offset_ + 1), static_cast<val_t>(litvec_.size()));
-        return call_vec_(std::forward<F>(f), litvec_.begin() + offset, litvec_.end());
+        auto const &vec = vec_();
+        auto offset = std::min<val_t>(std::max(0, value - offset_ + 1), static_cast<val_t>(vec.size()));
+        return call_vec_(std::forward<F>(f), vec.begin() + offset, vec.end());
     }
-
     //! Traverse literals succeeding and including value.
     template <typename F> [[nodiscard]] auto with_ge(val_t value, F &&f) const -> RetType<F, IteratorVec> {
-        if (offset_ == unused) {
-            return call_map_(std::forward<F>(f), litmap_.lower_bound(value), litmap_.end());
+        if (auto const *map = map_(); map != nullptr) {
+            return call_map_(std::forward<F>(f), map->lower_bound(value), map->end());
         }
-        auto offset = std::min<val_t>(std::max(0, value - offset_), static_cast<val_t>(litvec_.size()));
-        return call_vec_(std::forward<F>(f), litvec_.begin() + offset, litvec_.end());
+        auto const &vec = vec_();
+        auto offset = std::min<val_t>(std::max(0, value - offset_), static_cast<val_t>(vec.size()));
+        return call_vec_(std::forward<F>(f), vec.begin() + offset, vec.end());
     }
 
     //! Get preceding literal.
-    [[nodiscard]] auto lit_lt(val_t value) const -> lit_t {
-        return with_lt(value, [](auto ib, auto ie, auto get_lit, auto get_val, auto inc) -> lit_t {
-            static_cast<void>(get_val);
-            static_cast<void>(inc);
-            return ib != ie ? get_lit(ib) : 0;
-        });
-    }
-    //! Get preceding or equal literal.
-    [[nodiscard]] auto lit_le(val_t value) const -> lit_t {
-        return with_le(value, [](auto ib, auto ie, auto get_lit, auto get_val, auto inc) -> lit_t {
-            static_cast<void>(get_val);
-            static_cast<void>(inc);
-            return ib != ie ? get_lit(ib) : 0;
-        });
-    }
+    [[nodiscard]] auto lit_lt(val_t value) const -> lit_t { return with_lt(value, first_lit_); }
     //! Get succeeding literal.
-    [[nodiscard]] auto lit_gt(val_t value) const -> lit_t {
-        return with_gt(value, [](auto ib, auto ie, auto get_lit, auto get_val, auto inc) -> lit_t {
-            static_cast<void>(get_val);
-            static_cast<void>(inc);
-            return ib != ie ? get_lit(ib) : 0;
-        });
-    }
+    [[nodiscard]] auto lit_gt(val_t value) const -> lit_t { return with_gt(value, first_lit_); }
     //! Get succeeding or equal literal.
-    [[nodiscard]] auto lit_ge(val_t value) const -> lit_t {
-        return with_ge(value, [](auto ib, auto ie, auto get_lit, auto get_val, auto inc) -> lit_t {
-            static_cast<void>(get_val);
-            static_cast<void>(inc);
-            return ib != ie ? get_lit(ib) : 0;
-        });
-    }
+    [[nodiscard]] auto lit_ge(val_t value) const -> lit_t { return with_ge(value, first_lit_); }
 
-    //! Get preceding order literal.
-    [[nodiscard]] auto order_lit_lt(val_t value) const -> OrderLiteralOpt {
-        return with_lt(value, [](auto ib, auto ie, auto get_lit, auto get_val, auto inc) -> OrderLiteralOpt {
-            static_cast<void>(inc);
-            return ib != ie ? OrderLiteralOpt{{get_lit(ib), get_val(ib)}} : std::nullopt;
-        });
-    }
     //! Get preceding or equal order literal.
-    [[nodiscard]] auto order_lit_le(val_t value) const -> OrderLiteralOpt {
-        return with_le(value, [](auto ib, auto ie, auto get_lit, auto get_val, auto inc) -> OrderLiteralOpt {
-            static_cast<void>(inc);
-            return ib != ie ? OrderLiteralOpt{{get_lit(ib), get_val(ib)}} : std::nullopt;
-        });
-    }
-    //! Get succeeding order literal.
-    [[nodiscard]] auto order_lit_gt(val_t value) const -> OrderLiteralOpt {
-        return with_gt(value, [](auto ib, auto ie, auto get_lit, auto get_val, auto inc) -> OrderLiteralOpt {
-            static_cast<void>(inc);
-            return ib != ie ? OrderLiteralOpt{{get_lit(ib), get_val(ib)}} : std::nullopt;
-        });
-    }
+    [[nodiscard]] auto order_lit_le(val_t value) const -> OrderLiteralOpt { return with_le(value, first_order_lit_); }
     //! Get succeeding or equal order literal.
-    [[nodiscard]] auto order_lit_ge(val_t value) const -> OrderLiteralOpt {
-        return with_ge(value, [](auto ib, auto ie, auto get_lit, auto get_val, auto inc) -> OrderLiteralOpt {
-            static_cast<void>(inc);
-            return ib != ie ? OrderLiteralOpt{{get_lit(ib), get_val(ib)}} : std::nullopt;
-        });
-    }
+    [[nodiscard]] auto order_lit_ge(val_t value) const -> OrderLiteralOpt { return with_ge(value, first_order_lit_); }
 
     //! Common access pattern involving lit_lt.
     [[nodiscard]] auto lit_prev(val_t value) const -> lit_t {
@@ -524,32 +376,55 @@ class VarState {
     //! @}
 
   private:
-    [[nodiscard]] auto mogrify_() -> bool {
+    //! Get the first literal of a traversal or 0 if there is none.
+    static constexpr auto first_lit_ = [](auto ib, auto ie, auto get_lit, [[maybe_unused]] auto get_val,
+                                          [[maybe_unused]] auto inc) -> lit_t { return ib != ie ? get_lit(ib) : 0; };
+    //! Get the first literal of a traversal together with its value.
+    static constexpr auto first_order_lit_ = [](auto ib, auto ie, auto get_lit, auto get_val,
+                                                [[maybe_unused]] auto inc) -> OrderLiteralOpt {
+        return ib != ie ? OrderLiteralOpt{{get_lit(ib), get_val(ib)}} : std::nullopt;
+    };
+
+    //! Get the map with the literals or a null pointer if a vector is used.
+    [[nodiscard]] auto map_() -> OrderMap * { return std::get_if<OrderMap>(&lits_); }
+    [[nodiscard]] auto map_() const -> OrderMap const * { return std::get_if<OrderMap>(&lits_); }
+    //! Get the vector with the literals assuming that no map is used.
+    [[nodiscard]] auto vec_() -> OrderVec & {
+        assert(map_() == nullptr);
+        return *std::get_if<OrderVec>(&lits_);
+    }
+    [[nodiscard]] auto vec_() const -> OrderVec const & {
+        assert(map_() == nullptr);
+        return *std::get_if<OrderVec>(&lits_);
+    }
+
+    //! Replace the map by a vector if it contains sufficiently many literals.
+    //!
+    //! The map must not be used anymore if the function returns true.
+    [[nodiscard]] auto mogrify_(OrderMap const &map) -> bool {
         // Note: The second part of the condition is necessary because the
         // solver might clean up literals at a later point. It is only
         // guaranteed that it will not introduce literals for values out of
         // bounds.
-        if (static_cast<val_t>(litmap_.size()) > size() / MOGRIFY_FACTOR && min_bound() <= litmap_.begin()->first &&
-            litmap_.rbegin()->first < max_bound()) {
-            auto offset = min_bound();
+        if (static_cast<val_t>(map.size()) > size() / MOGRIFY_FACTOR && min_bound() <= map.begin()->first &&
+            map.rbegin()->first < max_bound()) {
+            offset_ = min_bound();
             OrderVec vec(size());
-            for (auto [val, lit] : litmap_) {
-                vec[val - offset] = lit;
+            for (auto [val, lit] : map) {
+                vec[val - offset_] = lit;
             }
-            litmap_.~OrderMap();
-            offset_ = offset;
-            new (&litvec_) OrderVec(std::move(vec));
+            lits_ = std::move(vec);
             return true;
         }
         return false;
     }
 
     [[nodiscard]] auto get_val_(IteratorVec it) const -> val_t {
-        return static_cast<val_t>(it - litvec_.begin() + offset_);
+        return static_cast<val_t>(it - vec_().begin() + offset_);
     }
 
     [[nodiscard]] val_t get_val_(ReverseIteratorVec it) const { // NOLINT
-        return static_cast<val_t>(litvec_.rend() - it + offset_) - 1;
+        return static_cast<val_t>(vec_().rend() - it + offset_) - 1;
     }
 
     template <typename F, typename It> auto call_vec_(F &&f, It ib, It ie) const {
@@ -570,19 +445,16 @@ class VarState {
             [](auto it) -> auto { return it->first; }, [](auto &it) -> auto { ++it; });
     }
 
-    var_t var_;                    //!< variable associated with the state
-    val_t lower_bound_;            //!< current lower bound of the variable
-    val_t upper_bound_;            //!< current upper bound of the variable
-    val_t offset_{unused};         //!< minimum bound at the time of mogrification
-    BoundStack lower_bound_stack_; //!< lower bounds of lower levels
-    BoundStack upper_bound_stack_; //!< upper bounds of lower levels
-    union {
-        OrderMap litmap_; //!< map from values to literals
-        OrderVec litvec_; //!< map from values to literals
-    };
+    var_t var_;                             //!< variable associated with the state
+    val_t lower_bound_;                     //!< current lower bound of the variable
+    val_t upper_bound_;                     //!< current upper bound of the variable
+    val_t offset_{0};                       //!< value of the first literal in the vector
+    BoundStack lower_bound_stack_;          //!< lower bounds of lower levels
+    BoundStack upper_bound_stack_;          //!< upper bounds of lower levels
+    std::variant<OrderMap, OrderVec> lits_; //!< map from values to literals
 };
 
-// NOLINTEND(cppcoreguidelines-pro-type-union-access,performance-unnecessary-value-param)
+// NOLINTEND(performance-unnecessary-value-param)
 
 class Solver {
     class Level;
