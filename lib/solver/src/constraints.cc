@@ -169,16 +169,9 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
 
   private:
     //! Get the right-hand-side if there is any.
-    [[nodiscard]] auto get_rhs_(Solver &solver) const -> std::optional<val_t> {
+    [[nodiscard]] auto get_rhs_(Solver &solver) const -> std::optional<sum_t> {
         if constexpr (tagged) {
-            auto bound = solver.minimize_bound();
-            if (!bound.has_value()) {
-                return std::nullopt;
-            }
-            if (MIN_VAL > *bound || *bound > MAX_VAL) {
-                throw std::overflow_error("bound value out of range");
-            }
-            return static_cast<val_t>(*bound);
+            return solver.minimize_bound();
         } else {
             static_cast<void>(solver);
             return constraint_.rhs();
@@ -357,7 +350,7 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
         assert(lower >= 0);
 
         // translation to weight constraints
-        if (literal_variable_ratio_(solver) <= config.weight_constraint_ratio()) {
+        if (literal_variable_ratio_(solver) <= config.weight_constraint_ratio() && weights_fit_(solver, lower)) {
             return weight_translate_(solver, cc, lower);
         }
         bool translate = cc.statistics().translate_clauses < config.clause_limit_total() &&
@@ -401,30 +394,40 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
         return n > 0 ? static_cast<double>(estimate) / static_cast<double>(n) : 0;
     }
 
+    //! Get the weight of literals in the weight constraint.
+    //!
+    //! Weights exceeding the slack violate the constraint alone and can be
+    //! reduced.
+    static auto weight_(sum_t co, sum_t slack) -> sum_t { return std::min(co, slack + 1); }
+
+    //! Check if the sum of weights is in the range supported by clasp.
+    auto weights_fit_(Solver &solver, sum_t slack) const -> bool {
+        constexpr sum_t max = std::numeric_limits<val_t>::max();
+        sum_t sum = 0;
+        visit_ranges_(solver, slack, [&](auto view, sum_t co, sum_t end) -> void {
+            sum = std::min(max, sum + (weight_(co, slack) * (end - view.lower())));
+        });
+        return slack < max && sum < max;
+    }
+
     //! Translate the constraint to a weight constraint.
     auto weight_translate_(Solver &solver, InitClauseCreator &cc, sum_t slack) -> std::pair<bool, bool> {
-        // translate small enough constraint
-        // Note: this magic number can be dangerous if there is a huge number of
-        // variables.
         std::vector<Clingo::WeightedLiteral> wlits;
         visit_ranges_(solver, slack, [&](auto view, sum_t co, sum_t end) -> void {
             for (sum_t value = view.lower(); value != end; ++value) {
-                wlits.emplace_back(-view.get_literal(solver, cc, static_cast<val_t>(value)), static_cast<val_t>(co));
+                wlits.emplace_back(-view.get_literal(solver, cc, static_cast<val_t>(value)),
+                                   static_cast<val_t>(weight_(co, slack)));
             }
         });
-        if (std::numeric_limits<val_t>::min() < slack && slack < std::numeric_limits<val_t>::max()) {
-            // Note: For strict constraints, we can actually use the
-            // equivalence here and only add one weight constraint instead of
-            // two. In the current system design, this requires storing the
-            // weight constraints and detect complementary constraints. It
-            // might be a good idea in general to add translation constraints
-            // later because we can run into the problem of successively adding
-            // variables and constraints here.
-            return {cc.add_weight_constraint(constraint_.literal(), wlits, static_cast<val_t>(slack),
-                                             Clingo::WeightConstraintType::implication_right),
-                    true};
-        }
-        return {true, false};
+        // Note: For strict constraints, we can actually use the equivalence
+        // here and only add one weight constraint instead of two. In the
+        // current system design, this requires storing the weight constraints
+        // and detect complementary constraints. It might be a good idea in
+        // general to add translation constraints later because we can run into
+        // the problem of successively adding variables and constraints here.
+        return {cc.add_weight_constraint(constraint_.literal(), wlits, static_cast<val_t>(slack),
+                                         Clingo::WeightConstraintType::implication_right),
+                true};
     }
 
     //! Traverse the clauses representing the constraint.
@@ -563,7 +566,7 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
         int64_t size = 0;
         for (auto [co, var] : constraint_) {
             auto &vs = solver.var_state(var);
-            size += static_cast<int64_t>(vs.max_bound()) - vs.min_bound() - 1;
+            size += static_cast<int64_t>(vs.max_bound()) - vs.min_bound();
         }
         return size;
     }
@@ -573,11 +576,10 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
         -> std::pair<bool, bool> override {
         static_cast<void>(added);
 
-        bool translate = solver.translate_minimize();
-        translate = translate || config.translate_minimize() == std::numeric_limits<uint32_t>::max();
-        translate = translate || required_literals(solver) < config.translate_minimize();
-
-        if (!translate) {
+        // Note: Once enabled, the objective always has to be translated.
+        bool translate = config.translate_minimize() == std::numeric_limits<uint32_t>::max() ||
+                         required_literals(solver) < config.translate_minimize();
+        if (!solver.translate_minimize() && (!translate || !weights_fit_(solver))) {
             return {true, false};
         }
 
@@ -596,6 +598,14 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
 
   private:
     MinimizeConstraintState(MinimizeConstraintState const &) = default;
+
+    //! Check if the constant weights are in the range supported by clasp.
+    auto weights_fit_(Solver &solver) const -> bool {
+        return std::ranges::all_of(constraint_, [&solver](auto co_var) -> bool {
+            auto weight = static_cast<sum_t>(co_var.first) * solver.var_state(co_var.second).min_bound();
+            return std::in_range<val_t>(weight);
+        });
+    }
 };
 
 //! Capture the state of a distinct constraint.

@@ -469,6 +469,68 @@ TEST_CASE_METHOD(Fixture, "propagation strength", "[solving]") {
     }
 }
 
+TEST_CASE_METHOD(Fixture, "large values", "[solving]") {
+    // solve a program and return the number of models and the best cost
+    auto run = [this](std::string const &str, double weight_constraint_ratio,
+                      uint32_t translate_minimize) -> std::pair<int, double> {
+        auto ctl = Clingo::Control{lib, {"0"}};
+        auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
+        prp.config() = make_config(weight_constraint_ratio, 0, 0, 0, translate_minimize, DEFAULT_MIN_INT,
+                                   DEFAULT_MAX_INT, true, false, false);
+        ctl.parse_string(THEORY);
+
+        auto prg = Clingo::AST::Program{lib};
+        auto state = RewriteState{};
+        Clingo::AST::parse(lib, str, [&](auto const &stm) -> auto {
+            transform(lib, stm, state, [&](Clingo::AST::Node const &stm) -> auto { prg.add(stm); }, true);
+        });
+        ctl.join(prg);
+        ctl.ground();
+
+        auto hnd = SolveEventHandler{prp};
+        REQUIRE(ctl.solve({}, std::ref(hnd)).satisfiable());
+        auto num = static_cast<int>(hnd.models.size());
+        if (str.find("&minimize") == std::string::npos) {
+            return {num, 0};
+        }
+        return {num, prp.has_minimize() ? ctl.stats()["user_step"]["Clingcon"]["Cost"].value()
+                                        : ctl.stats()["summary"]["costs"][static_cast<size_t>(0)].value()};
+    };
+    SECTION("weight constraints") {
+        // the sum of weights exceeds the range supported by clasp
+        auto const *prg = "&dom{0..1} = x(X) :- X=1..5. &sum{ (900000000+X)*x(X) : X=1..5 } <= 1000000000.";
+        REQUIRE(run(prg, 0, 0).first == 6);
+        REQUIRE(run(prg, 100, 0).first == 6);
+    }
+    SECTION("objectives") {
+        constexpr auto max = std::numeric_limits<uint32_t>::max();
+        // the cost exceeds the range of variables
+        auto const *prg = "&dom{0..3} = x. &dom{0..3} = y. &sum{ x; y } >= 3. "
+                          "&minimize{ 1000000000*x; 900000000*y }.";
+        REQUIRE(run(prg, 0, 0).second == 2700000000.0);
+        REQUIRE(run(prg, 0, max).second == 2700000000.0);
+        // the constant part of the translated objective exceeds the range
+        // supported by clasp
+        prg = "&dom{100000..100002} = x. &minimize{ 100000*x }.";
+        REQUIRE(run(prg, 0, 0).second == 10000000000.0);
+        REQUIRE(run(prg, 0, max).second == 10000000000.0);
+    }
+    SECTION("translate fixed objectives") {
+        auto check = [this](uint32_t translate_minimize) -> bool {
+            auto ctl = Clingo::Control{lib, {"0"}};
+            auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
+            prp.config().set_translate_minimize(translate_minimize);
+            ctl.parse_string(THEORY);
+            ctl.parse_string("&dom{1..1} = x. &minimize{ x }.");
+            ctl.ground();
+            REQUIRE(ctl.solve().satisfiable());
+            return prp.has_minimize();
+        };
+        REQUIRE(check(0));
+        REQUIRE(!check(1));
+    }
+}
+
 TEST_CASE_METHOD(Fixture, "conditional sum", "[solving]") {
     SECTION("basic") {
         REQUIRE(solve("a. &sum{ x : a } = 5.") == S({"a x=5"}));

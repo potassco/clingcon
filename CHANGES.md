@@ -12,6 +12,8 @@
 - evaluate `/`, `\`, and `**` in constant terms like clingo
 - fix `&dom` directives with empty domains, which were ignored
 - improve propagation of `&sum` and `&distinct` constraints
+- fix objectives and translated constraints with large values
+- fix objectives being translated despite `--translate-opt=0` if their variables are fixed
 - fix nonlinear constraints (`&nsum`) that are not facts or have negative linear coefficients
 - fix an assertion failure with `--order-heuristic=max-chain`
 - fix solving again after a search with multiple threads has been interrupted
