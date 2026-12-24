@@ -287,6 +287,9 @@ void Solver::shrink_to_fit() {
         watches.shrink_to_fit();
     }
     var_watches_.shrink_to_fit();
+    for (auto &[lit, states] : lit2cs_) {
+        states.shrink_to_fit();
+    }
     lit2cs_.rehash(0);
 }
 
@@ -308,8 +311,14 @@ void Solver::copy_state(Solver const &master) {
     c2cs_.reserve(master.c2cs_.size());
     lit2cs_.reserve(master.lit2cs_.size());
     for (auto const &[c, cs] : master.c2cs_) {
-        auto ret = c2cs_.emplace(c, cs->copy());
-        lit2cs_.emplace(c->literal(), ret.first->second.get());
+        c2cs_.emplace(c, cs->copy());
+    }
+    for (auto const &[lit, states] : master.lit2cs_) {
+        auto &copies = lit2cs_[lit];
+        copies.reserve(states.size());
+        for (auto *cs : states) {
+            copies.emplace_back(&constraint_state(cs->constraint()));
+        }
     }
 
     // adjust levels
@@ -455,7 +464,7 @@ auto Solver::add_constraint(AbstractConstraint &constraint) -> AbstractConstrain
 
     if (cs == nullptr) {
         cs = constraint.create_state();
-        lit2cs_.emplace(constraint.literal(), cs.get());
+        lit2cs_[constraint.literal()].emplace_back(cs.get());
         cs->attach(*this);
         Level::mark_todo(*this, *cs);
     }
@@ -469,7 +478,10 @@ void Solver::remove_constraint(AbstractConstraint &constraint) {
 
 template <class F> void Solver::remove_constraints_(F const &in_removed) {
     level_().remove_constraints(*this, in_removed);
-    erase_if(lit2cs_, [&](auto const &lit_cs) -> bool { return in_removed(*lit_cs.second); });
+    for (auto &[lit, states] : lit2cs_) {
+        erase_if(states, [&](auto *cs) -> bool { return in_removed(*cs); });
+    }
+    erase_if(lit2cs_, [](auto const &lit_states) -> bool { return lit_states.second.empty(); });
     // this destroys the constraint states
     erase_if(c2cs_, [&](auto const &c_cs) -> bool { return in_removed(*c_cs.second); });
 }
@@ -595,8 +607,10 @@ template <class It> [[nodiscard]] auto Solver::propagate_(AbstractClauseCreator 
 }
 
 auto Solver::propagate_(AbstractClauseCreator &cc, lit_t lit) -> bool {
-    for (auto it = lit2cs_.find(lit), ie = lit2cs_.end(); it != ie && it->first == lit; ++it) {
-        Level::mark_todo(*this, *it->second);
+    if (auto it = lit2cs_.find(lit); it != lit2cs_.end()) {
+        for (auto *cs : it->second) {
+            Level::mark_todo(*this, *cs);
+        }
     }
     return update_domain_(cc, lit);
 }
@@ -848,8 +862,8 @@ void Solver::check_full(AbstractClauseCreator &cc, bool check_solution) {
 
     if (check_solution) {
         auto ass = cc.assignment();
-        for (auto [lit, cs] : lit2cs_) {
-            if (ass.is_true(lit) && !cs->check_solution(*this)) {
+        for (auto const &[constraint, cs] : c2cs_) {
+            if (ass.is_true(constraint->literal()) && !cs->check_solution(*this)) {
                 throw std::logic_error("invalid solution");
             }
         }

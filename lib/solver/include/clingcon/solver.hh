@@ -788,7 +788,10 @@ class Solver {
     //! Set of constraint states to propagate.
     std::vector<AbstractConstraintState *> todo_;
     //! Map from literals to corresponding constraint states.
-    std::unordered_multimap<lit_t, AbstractConstraintState *> lit2cs_;
+    //!
+    //! Note: A lot of constraints can share the true literal. In a multimap,
+    //! inserting them can take quadratic time.
+    std::unordered_map<lit_t, std::vector<AbstractConstraintState *>> lit2cs_;
     //! List of constraint states that can become inactive on the next level.
     std::vector<AbstractConstraintState *> inactive_;
     //! List of variable/coefficient/constraint triples that have been removed
