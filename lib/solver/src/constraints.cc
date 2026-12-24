@@ -835,6 +835,10 @@ class DistinctConstraintState final : public AbstractConstraintState {
     //! Translate small enough distinct constraints to weight constraints.
     [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc, ConstraintVec &added)
         -> std::pair<bool, bool> override {
+        // Note: The bounds of the elements might still stem from the previous
+        // solve call because they are recalculated lazily.
+        update_(solver);
+
         if (!estimate_(config.distinct_limit())) {
             return {true, false};
         }

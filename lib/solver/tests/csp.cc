@@ -178,6 +178,25 @@ TEST_CASE_METHOD(Fixture, "distinct", "[solving]") {
         REQUIRE(solve("{a}. &distinct { x; 1; 1; 0 } :- a.", 0, 1) == S({"x=0", "x=1"}));
         REQUIRE(solve("{a}. &distinct { x; 2; 0 } :- a.", 0, 1) == S({"a x=1", "x=0", "x=1"}));
     }
+    SECTION("multishot") {
+        // the translation is decided anew in each step; with one thread, the
+        // last search always leaves its traces in the state of the constraint
+        for (uint32_t limit = 0; limit <= 4; ++limit) {
+            CAPTURE(limit);
+            auto config = make_config(0, 0, 0, limit, 0, 0, 1, true, false, false);
+            REQUIRE(solve_multi(config,
+                                "&distinct { 1; x; y }.\n"
+                                "#program step(t).\n",
+                                {{"base", {}}, {"step", {Clingo::Number(1)}}}, "-t1") == S({"---"}));
+            REQUIRE(
+                solve_multi(config,
+                            "&distinct { x; y+1; z-1 }.\n"
+                            "#program step(t).\n",
+                            {{"base", {}}, {"step", {Clingo::Number(1)}}, {"step", {Clingo::Number(2)}}}, "-t1") ==
+                S({"x=0 y=0 z=0", "x=0 y=1 z=0", "x=1 y=1 z=0", "x=1 y=1 z=1", "---", "x=0 y=0 z=0", "x=0 y=1 z=0",
+                   "x=1 y=1 z=0", "x=1 y=1 z=1", "---", "x=0 y=0 z=0", "x=0 y=1 z=0", "x=1 y=1 z=0", "x=1 y=1 z=1"}));
+        }
+    }
 }
 
 TEST_CASE_METHOD(Fixture, "optimize", "[solving]") {

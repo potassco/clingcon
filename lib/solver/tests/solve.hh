@@ -214,8 +214,9 @@ struct Fixture {
         return last.value(); // NOLINT
     }
 
-    auto solve_multi(Config const &config, std::string const &str, Clingo::PartList parts) -> S {
-        std::vector<std::string_view> opts{"0", "-t8"};
+    auto solve_multi(Config const &config, std::string const &str, Clingo::PartList parts,
+                     std::string_view threads = "-t8") -> S {
+        std::vector<std::string_view> opts{"0", threads};
         Clingo::Control ctl{lib, opts};
         auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
         prp.config() = config;
