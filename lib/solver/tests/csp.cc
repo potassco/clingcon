@@ -228,6 +228,11 @@ TEST_CASE_METHOD(Fixture, "dom", "[solving]") {
                 S({"a x=0", "a x=2", "a x=4", "b x=1", "b x=3", "b x=5"}));
         REQUIRE(solve("&dom { 0-1..0+1 } = x.") == S({"x=-1", "x=0", "x=1"}));
     }
+    SECTION("empty") {
+        REQUIRE(solve("&dom { 2..1 } = x.", 0, 1) == S({}));
+        REQUIRE(solve("&dom { } = x.", 0, 1) == S({}));
+        REQUIRE(solve("{a}. &dom { 2..1 } = x :- a.", 0, 1) == S({"x=0", "x=1"}));
+    }
 }
 
 TEST_CASE_METHOD(Fixture, "sum", "[solving]") {

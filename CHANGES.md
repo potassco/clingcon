@@ -10,6 +10,7 @@
 - fix constants in objectives and distinct constraints when solving multiple times
 - fix distinct constraints with elements that have equal fixed values
 - evaluate `/`, `\`, and `**` in constant terms like clingo
+- fix `&dom` directives with empty domains, which were ignored
 - fix nonlinear constraints (`&nsum`) that are not facts or have negative linear coefficients
 - fix an assertion failure with `--order-heuristic=max-chain`
 

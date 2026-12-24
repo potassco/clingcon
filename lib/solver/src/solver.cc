@@ -1051,6 +1051,10 @@ auto Solver::add_dom(AbstractClauseCreator &cc, lit_t lit, var_t var, IntervalSe
     if (ass.is_true(lit)) {
         lit = TRUE_LIT;
     }
+    // the variable cannot take any value
+    if (domain.empty()) {
+        return cc.add_clause(std::to_array({-lit}));
+    }
     auto &vs = var_state(var);
 
     std::optional<val_t> py;
