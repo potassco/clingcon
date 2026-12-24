@@ -334,13 +334,13 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
 
     //! Translate a constraint to clauses or weight constraints.
     [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc, ConstraintVec &added)
-        -> std::pair<bool, bool> override {
+        -> Translation override {
         static_cast<void>(added);
         auto ass = cc.assignment();
 
         sum_t rhs = constraint_.rhs();
         if (ass.is_false(constraint_.literal()) || upper_bound_ <= rhs) {
-            return {true, true};
+            return Translation::remove;
         }
 
         auto lower = rhs - lower_bound_;
@@ -351,16 +351,18 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
 
         // translation to weight constraints
         if (literal_variable_ratio_(solver) <= config.weight_constraint_ratio() && weights_fit_(solver, lower)) {
-            return weight_translate_(solver, cc, lower);
+            return weight_translate_(solver, cc, lower) ? Translation::remove : Translation::conflict;
         }
         bool translate = cc.statistics().translate_clauses < config.clause_limit_total() &&
                          clause_estimate_(solver, lower, upper, safe_cast<sum_t>(config.clause_limit()));
         if (translate) {
-            auto ret = clause_translate_(solver, cc, lower, upper, config.literals_only);
-            return {ret, !config.literals_only};
+            if (!clause_translate_(solver, cc, lower, upper, config.literals_only)) {
+                return Translation::conflict;
+            }
+            return config.literals_only ? Translation::keep : Translation::remove;
         }
 
-        return {true, false};
+        return Translation::keep;
     }
 
   private:
@@ -411,7 +413,7 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
     }
 
     //! Translate the constraint to a weight constraint.
-    auto weight_translate_(Solver &solver, InitClauseCreator &cc, sum_t slack) -> std::pair<bool, bool> {
+    auto weight_translate_(Solver &solver, InitClauseCreator &cc, sum_t slack) const -> bool {
         std::vector<Clingo::WeightedLiteral> wlits;
         visit_ranges_(solver, slack, [&](auto view, sum_t co, sum_t end) -> void {
             for (sum_t value = view.lower(); value != end; ++value) {
@@ -425,9 +427,8 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
         // and detect complementary constraints. It might be a good idea in
         // general to add translation constraints later because we can run into
         // the problem of successively adding variables and constraints here.
-        return {cc.add_weight_constraint(constraint_.literal(), wlits, static_cast<val_t>(slack),
-                                         Clingo::WeightConstraintType::implication_right),
-                true};
+        return cc.add_weight_constraint(constraint_.literal(), wlits, static_cast<val_t>(slack),
+                                        Clingo::WeightConstraintType::implication_right);
     }
 
     //! Traverse the clauses representing the constraint.
@@ -573,14 +574,14 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
 
     //! Translate the minimize constraint into clasp's minimize constraint.
     [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc, ConstraintVec &added)
-        -> std::pair<bool, bool> override {
+        -> Translation override {
         static_cast<void>(added);
 
         // Note: Once enabled, the objective always has to be translated.
         bool translate = config.translate_minimize() == std::numeric_limits<uint32_t>::max() ||
                          required_literals(solver) < config.translate_minimize();
         if (!solver.translate_minimize() && (!translate || !weights_fit_(solver))) {
-            return {true, false};
+            return Translation::keep;
         }
 
         solver.enable_translate_minimize();
@@ -593,7 +594,7 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
             }
         }
 
-        return {true, true};
+        return Translation::remove;
     }
 
   private:
@@ -645,13 +646,13 @@ class DistinctConstraintState final : public AbstractConstraintState {
 
     //! Translate small enough distinct constraints to weight constraints.
     [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc, ConstraintVec &added)
-        -> std::pair<bool, bool> override {
+        -> Translation override {
         // Note: The bounds of the elements might still stem from the previous
         // solve call because they are recalculated lazily.
         update_(solver);
 
         if (!estimate_(config.distinct_limit())) {
-            return {true, false};
+            return Translation::keep;
         }
 
         // count how often values occur in term domains
@@ -713,13 +714,13 @@ class DistinctConstraintState final : public AbstractConstraintState {
                     } else {
                         lit = cc.add_literal();
                         if (!cc.add_clause(std::to_array({-a, -b, lit}))) {
-                            return {false, false};
+                            return Translation::conflict;
                         }
                         if (!cc.add_clause(std::to_array({a, -lit}))) {
-                            return {false, false};
+                            return Translation::conflict;
                         }
                         if (!cc.add_clause(std::to_array({b, -lit}))) {
-                            return {false, false};
+                            return Translation::conflict;
                         }
                     }
                 }
@@ -729,11 +730,11 @@ class DistinctConstraintState final : public AbstractConstraintState {
             assert(wlits.size() > 1);
             if (!cc.add_weight_constraint(constraint_.literal(), wlits, 1,
                                           Clingo::WeightConstraintType::implication_right)) {
-                return {false, false};
+                return Translation::conflict;
             }
         }
 
-        return {true, true};
+        return Translation::remove;
     }
 
     [[nodiscard]] auto copy() const -> UniqueConstraintState override {
@@ -1077,16 +1078,6 @@ class NonlinearConstraintState final : public AbstractConstraintState {
         }
     }
 
-    //! Translate a constraint to simpler constraints.
-    [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc, ConstraintVec &added)
-        -> std::pair<bool, bool> override {
-        static_cast<void>(config);
-        static_cast<void>(solver);
-        static_cast<void>(cc);
-        static_cast<void>(added);
-        return {true, false};
-    }
-
     //! Copy the constraint state (for another solver)
     [[nodiscard]] auto copy() const -> UniqueConstraintState override {
         return UniqueConstraintState{new NonlinearConstraintState(*this)};
@@ -1409,15 +1400,6 @@ class DisjointConstraintState final : public AbstractConstraintState {
         for (auto const &element : constraint_) {
             solver.add_var_watch(element.second, 1, *this);
         }
-    }
-
-    [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc, ConstraintVec &added)
-        -> std::pair<bool, bool> override {
-        static_cast<void>(config);
-        static_cast<void>(solver);
-        static_cast<void>(cc);
-        static_cast<void>(added);
-        return {true, false};
     }
 
     [[nodiscard]] auto copy() const -> UniqueConstraintState override {

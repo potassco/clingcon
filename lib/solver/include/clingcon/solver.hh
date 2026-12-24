@@ -73,6 +73,13 @@ class AbstractConstraint {
     [[nodiscard]] virtual auto literal() const -> lit_t = 0;
 };
 
+//! The result of translating a constraint.
+enum class Translation : uint8_t {
+    conflict, //!< the problem became unsatisfiable
+    keep,     //!< the constraint still has to be propagated
+    remove,   //!< the constraint is no longer needed
+};
+
 //! Abstract class to capture the state of constraints.
 class AbstractConstraintState {
   public:
@@ -91,8 +98,13 @@ class AbstractConstraintState {
     //! Attach the constraint to a solver.
     virtual void attach(Solver &solver) = 0;
     //! Translate a constraint to simpler constraints.
-    [[nodiscard]] virtual auto translate(Config const &config, Solver &solver, InitClauseCreator &cc,
-                                         ConstraintVec &added) -> std::pair<bool, bool> = 0;
+    //!
+    //! By default, constraints are not translated.
+    [[nodiscard]] virtual auto translate([[maybe_unused]] Config const &config, [[maybe_unused]] Solver &solver,
+                                         [[maybe_unused]] InitClauseCreator &cc, [[maybe_unused]] ConstraintVec &added)
+        -> Translation {
+        return Translation::keep;
+    }
     //! Copy the constraint state (for another solver)
     [[nodiscard]] virtual auto copy() const -> UniqueConstraintState = 0;
 

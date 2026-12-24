@@ -484,10 +484,10 @@ auto Solver::translate(InitClauseCreator &cc, Statistics &stats, Config const &c
             ++stats.translate_added;
         }
         auto ret = cs.translate(conf, *this, cc, constraints);
-        if (!ret.first) {
+        if (ret == Translation::conflict) {
             return false;
         }
-        if (ret.second) {
+        if (ret == Translation::remove) {
             --stats.num_constraints;
             ++stats.translate_removed;
         } else {
