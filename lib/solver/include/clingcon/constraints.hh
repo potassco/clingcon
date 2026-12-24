@@ -28,6 +28,10 @@
 
 #include <clingo/core.hh>
 
+#include <algorithm>
+#include <memory>
+#include <span>
+
 #ifdef _MSC_VER
 #pragma warning(push)
 #pragma warning(disable : 4200)
@@ -43,23 +47,73 @@
 
 namespace Clingcon {
 
-//! Class to capture sum constraints of form `a_0*x_0 + ... + a_n * x_n <= rhs`.
-class SumConstraint final : public AbstractConstraint {
+//! Base class for constraints over a sequence of coefficient/variable pairs.
+//!
+//! The pairs are stored in the memory directly following the constraint. Thus,
+//! constraints have to be constructed using function create_().
+template <class T> class CoVarConstraint : public AbstractConstraint {
   public:
-    SumConstraint() = delete;
-    SumConstraint(SumConstraint &&) = delete;
-    ~SumConstraint() override = default;
+    CoVarConstraint(CoVarConstraint &&) = delete;
 
+    void destroy() final {
+        auto *self = static_cast<T *>(this);
+        self->~T();
+        operator delete(self);
+    }
+
+    //! Get the number of elements in the constraint.
+    [[nodiscard]] auto size() const -> size_t { return size_; }
+
+    //! Access the i-th element.
+    [[nodiscard]] auto operator[](size_t i) const -> co_var_t const & {
+        return begin()[i]; // NOLINT
+    }
+
+    //! Pointer to the first element of the constraint.
+    [[nodiscard]] auto begin() const -> co_var_t const * {
+        return reinterpret_cast<co_var_t const *>(static_cast<T const *>(this) + 1); // NOLINT
+    }
+
+    //! Pointer after the last element of the constraint.
+    [[nodiscard]] auto end() const -> co_var_t const * {
+        return begin() + size_; // NOLINT
+    }
+
+  protected:
+    CoVarConstraint() = default;
+    ~CoVarConstraint() override = default;
+
+    //! Create a constraint with the given elements passing the remaining
+    //! arguments to its constructor.
+    //!
+    //! If parameter sort is true, elements are sorted by descending absolute
+    //! values of their coefficients.
+    template <class... Args>
+    [[nodiscard]] static auto create_(CoVarVec const &elems, bool sort, Args... args) -> std::unique_ptr<T, Destroy> {
+        static_assert(alignof(T) % alignof(co_var_t) == 0);
+        auto *mem = operator new(sizeof(T) + (elems.size() * sizeof(co_var_t)));
+        auto res = std::unique_ptr<T, Destroy>{new (mem) T(args...)};
+        auto rng = std::span{reinterpret_cast<co_var_t *>(res.get() + 1), elems.size()}; // NOLINT
+        std::ranges::uninitialized_copy(elems, rng);
+        if (sort) {
+            std::ranges::sort(rng, [](auto a, auto b) -> auto { return std::abs(a.first) > std::abs(b.first); });
+        }
+        res->size_ = static_cast<uint32_t>(elems.size());
+        return res;
+    }
+
+  private:
+    //! Number of elements in the constraint.
+    uint32_t size_{0};
+};
+
+//! Class to capture sum constraints of form `a_0*x_0 + ... + a_n * x_n <= rhs`.
+class SumConstraint final : public CoVarConstraint<SumConstraint> {
+  public:
     //! Create a new sum constraint.
     [[nodiscard]] static auto create(lit_t lit, val_t rhs, CoVarVec const &elems, bool sort)
         -> std::unique_ptr<SumConstraint, Destroy> {
-        auto size = sizeof(SumConstraint) + (elems.size() * sizeof(std::pair<val_t, var_t>));
-        return std::unique_ptr<SumConstraint, Destroy>{new (operator new(size)) SumConstraint(lit, rhs, elems, sort)};
-    }
-
-    void destroy() override {
-        SumConstraint::~SumConstraint();
-        operator delete(this);
+        return create_(elems, sort, lit, rhs);
     }
 
     //! Create thread specific state for the constraint.
@@ -71,39 +125,15 @@ class SumConstraint final : public AbstractConstraint {
     //! Get the rhs of the constraint.
     [[nodiscard]] auto rhs() const -> val_t { return rhs_; }
 
-    //! Get the number of elements in the constraint.
-    [[nodiscard]] auto size() const -> size_t { return size_; }
-
-    //! Access the i-th element.
-    [[nodiscard]] auto operator[](size_t i) const -> std::pair<val_t, var_t> { return elements_[i]; }
-
-    //! Pointer to the first element of the constraint.
-    [[nodiscard]] auto begin() const -> std::pair<val_t, var_t> const * {
-        return elements_; // NOLINT
-    }
-
-    //! Pointer after the last element of the constraint.
-    [[nodiscard]] auto end() const -> std::pair<val_t, var_t> const * {
-        return elements_ + size_; // NOLINT
-    }
-
   private:
-    SumConstraint(lit_t lit, val_t rhs, CoVarVec const &elems, bool sort) : lit_{lit}, rhs_{rhs}, size_{elems.size()} {
-        auto rng = std::span{elements_, elems.size()}; // NOLINT
-        std::ranges::copy(elems, rng.begin());
-        if (sort) {
-            std::ranges::sort(rng, [](auto a, auto b) -> auto { return std::abs(a.first) > std::abs(b.first); });
-        }
-    }
+    friend class CoVarConstraint<SumConstraint>;
+
+    SumConstraint(lit_t lit, val_t rhs) : lit_{lit}, rhs_{rhs} {}
 
     //! Solver literal associated with the constraint.
     lit_t lit_;
     //! Integer bound of the constraint.
     val_t rhs_;
-    //! Number of elements in the constraint.
-    size_t size_;
-    //! List of integer/string pairs representing coefficient and variable.
-    std::pair<val_t, var_t> elements_[]; // NOLINT
 };
 
 //! Class to capture nonlinear constraints of form `ab*v_a*v_b + c*v_c <= rhs`
@@ -151,21 +181,12 @@ class NonlinearConstraint final : public AbstractConstraint {
 };
 
 //! Class to capture minimize constraints of form `a_0*x_0 + ... + a_n * x_n + adjust`.
-class MinimizeConstraint final : public AbstractConstraint {
+class MinimizeConstraint final : public CoVarConstraint<MinimizeConstraint> {
   public:
-    MinimizeConstraint(MinimizeConstraint &&) = delete;
-
-    //! Create a new sum constraint.
+    //! Create a new minimize constraint.
     [[nodiscard]] static auto create(val_t adjust, CoVarVec const &elems, bool sort)
         -> std::unique_ptr<MinimizeConstraint, Destroy> {
-        auto size = sizeof(MinimizeConstraint) + (elems.size() * sizeof(std::pair<val_t, var_t>));
-        return std::unique_ptr<MinimizeConstraint, Destroy>{new (operator new(size))
-                                                                MinimizeConstraint(adjust, elems, sort)};
-    }
-
-    void destroy() override {
-        MinimizeConstraint::~MinimizeConstraint();
-        operator delete(this);
+        return create_(elems, sort, adjust);
     }
 
     //! Create thread specific state for the constraint.
@@ -177,38 +198,13 @@ class MinimizeConstraint final : public AbstractConstraint {
     //! Get the adjustment of the constraint.
     [[nodiscard]] auto adjust() const -> val_t { return adjust_; }
 
-    //! Get the number of elements in the constraint.
-    [[nodiscard]] auto size() const -> size_t { return size_; }
-
-    //! Access the i-th element.
-    [[nodiscard]] auto operator[](size_t i) const -> std::pair<val_t, var_t> { return elements_[i]; }
-
-    //! Pointer to the first element of the constraint.
-    [[nodiscard]] auto begin() const -> std::pair<val_t, var_t> const * {
-        return elements_; // NOLINT
-    }
-
-    //! Pointer after the last element of the constraint.
-    [[nodiscard]] auto end() const -> std::pair<val_t, var_t> const * {
-        return elements_ + size_; // NOLINT
-    }
-
   private:
-    MinimizeConstraint(val_t adjust, CoVarVec const &elems, bool sort)
-        : adjust_{adjust}, size_{static_cast<uint32_t>(elems.size())} {
-        auto rng = std::span{elements_, elems.size()}; // NOLINT
-        std::ranges::copy(elems, rng.begin());
-        if (sort) {
-            std::ranges::sort(rng, [](auto a, auto b) -> auto { return std::abs(a.first) > std::abs(b.first); });
-        }
-    }
+    friend class CoVarConstraint<MinimizeConstraint>;
+
+    explicit MinimizeConstraint(val_t adjust) : adjust_{adjust} {}
 
     //! Integer adjustment of the constraint.
     val_t adjust_;
-    //! Number of elements in the constraint.
-    uint32_t size_;
-    //! List of integer/string pairs representing coefficient and variable.
-    std::pair<val_t, var_t> elements_[]; // NOLINT
 };
 
 class DistinctElement {
@@ -298,18 +294,14 @@ class DistinctConstraint final : public AbstractConstraint {
 };
 
 //! Class to capture disjoint constraints.
-class DisjointConstraint final : public AbstractConstraint {
+//!
+//! The elements are pairs of lengths of intervals and variables.
+class DisjointConstraint final : public CoVarConstraint<DisjointConstraint> {
   public:
-    //! Create a new distinct constraint.
-    [[nodiscard]] static auto create(lit_t lit, CoVarVec const &elements)
-        -> std::unique_ptr<DisjointConstraint, Destroy>;
-
-    void destroy() override {
-        DisjointConstraint::~DisjointConstraint();
-        operator delete(this);
+    //! Create a new disjoint constraint.
+    [[nodiscard]] static auto create(lit_t lit, CoVarVec const &elems) -> std::unique_ptr<DisjointConstraint, Destroy> {
+        return create_(elems, false, lit);
     }
-
-    DisjointConstraint(DisjointConstraint &&) = delete;
 
     //! Create thread specific state for the constraint.
     [[nodiscard]] auto create_state() -> UniqueConstraintState override;
@@ -317,33 +309,13 @@ class DisjointConstraint final : public AbstractConstraint {
     //! Get the literal associated with the constraint.
     [[nodiscard]] auto literal() const -> lit_t override { return lit_; }
 
-    //! Get the number of elements in the constraint.
-    [[nodiscard]] auto size() const -> size_t { return size_; }
-
-    //! Access the i-th element.
-    [[nodiscard]] auto operator[](size_t i) const -> co_var_t const & {
-        return elements_[i]; // NOLINT
-    }
-
-    //! Pointer to the first element of the constraint.
-    [[nodiscard]] auto begin() const -> co_var_t const * {
-        return elements_; // NOLINT
-    }
-
-    //! Pointer after the last element of the constraint.
-    [[nodiscard]] auto end() const -> co_var_t const * {
-        return elements_ + size_; // NOLINT
-    }
-
   private:
-    DisjointConstraint(lit_t lit, CoVarVec const &elements);
+    friend class CoVarConstraint<DisjointConstraint>;
+
+    explicit DisjointConstraint(lit_t lit) : lit_{lit} {}
 
     //! Solver literal associated with the constraint.
     lit_t lit_;
-    //! The elements of the distinct constraint.
-    uint32_t size_;
-    //! List of integer/string pairs representing coefficient and variable.
-    co_var_t elements_[]; // NOLINT
 };
 
 } // namespace Clingcon

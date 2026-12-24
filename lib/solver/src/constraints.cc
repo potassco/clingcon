@@ -1512,19 +1512,6 @@ auto DistinctConstraint::create_state() -> UniqueConstraintState {
     return UniqueConstraintState{new DistinctConstraintState{*this}};
 }
 
-// class DisjointConstraint
-
-DisjointConstraint::DisjointConstraint(lit_t lit, CoVarVec const &elements)
-    : lit_{lit}, size_{static_cast<uint32_t>(elements.size())} {
-    auto rng = std::span{elements_, size_}; // NOLINT
-    std::ranges::copy(elements, rng.begin());
-}
-
-auto DisjointConstraint::create(lit_t lit, CoVarVec const &elements) -> std::unique_ptr<DisjointConstraint, Destroy> {
-    auto size = sizeof(DisjointConstraint) + (elements.size() * sizeof(co_var_t));
-    return std::unique_ptr<DisjointConstraint, Destroy>{new (operator new(size)) DisjointConstraint(lit, elements)};
-}
-
 auto DisjointConstraint::create_state() -> UniqueConstraintState {
     return UniqueConstraintState{new DisjointConstraintState{*this}};
 }
