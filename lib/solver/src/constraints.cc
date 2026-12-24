@@ -246,10 +246,8 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         auto value = view.lower() + delta;
         assert(slack - (co * delta) < 0 && 0 <= slack - (co * (delta - 1)));
 
-        // values above the upper bound are already true
-        // TODO: For positive coefficients, this also skips the upper bound
-        // itself even though it violates the constraint.
-        if (V::negated ? value > view.upper() : value >= view.upper()) {
+        // values above the upper bound are already excluded
+        if (value > view.upper()) {
             return true;
         }
         auto bound = static_cast<val_t>(value - 1);
@@ -754,15 +752,12 @@ class DistinctConstraintState final : public AbstractConstraintState {
     //! Add an element whose bound has changed to the todo list and mark it as
     //! dirty.
     [[nodiscard]] auto update(val_t i, val_t diff) -> bool override {
-        static_cast<void>(diff);
         uint32_t idx = std::abs(i) - 1;
 
         dirty_.add(idx);
-        // TODO: This only considers the sign of the coefficient. The bound of
-        // the element that changed also depends on the sign of diff. For
-        // example, a decreased upper bound is not propagated if the coefficient
-        // is positive and the element is not assigned.
-        (i > 0 ? lower_ : upper_).todo.add(idx);
+        // Note: The lower bound of the element changes if the coefficient and
+        // the difference have the same sign. Otherwise, it is the upper bound.
+        ((i > 0) == (diff > 0) ? lower_ : upper_).todo.add(idx);
         return true;
     }
 

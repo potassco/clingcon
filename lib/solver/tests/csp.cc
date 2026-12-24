@@ -435,6 +435,40 @@ TEST_CASE_METHOD(Fixture, "nsum") {
                "a=2 b=-1 c=-2", "a=2 b=-2 c=-4", "a=2 b=0 c=0",  "a=2 b=1 c=2",   "a=2 b=2 c=4"}));
 }
 
+TEST_CASE_METHOD(Fixture, "propagation strength", "[solving]") {
+    // solve without translation and return the number of choices
+    auto choices = [this](std::string const &str) -> double {
+        auto ctl = Clingo::Control{lib, {"0"}};
+        auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
+        prp.config() = make_config(0, 0, 0, 0, 0, DEFAULT_MIN_INT, DEFAULT_MAX_INT, true, false, false);
+        ctl.parse_string(THEORY);
+
+        auto prg = Clingo::AST::Program{lib};
+        auto state = RewriteState{};
+        Clingo::AST::parse(lib, str, [&](auto const &stm) -> auto {
+            transform(lib, stm, state, [&](Clingo::AST::Node const &stm) -> auto { prg.add(stm); }, true);
+        });
+        ctl.join(prg);
+        ctl.ground();
+        REQUIRE(ctl.solve().satisfiable());
+        return ctl.stats()["solving"]["solvers"]["choices"].value();
+    };
+    SECTION("sum") {
+        REQUIRE(choices("&dom{0..1}=x. &dom{0..1}=y. &sum{ x; y } <= 0.") == 0);
+        REQUIRE(choices("&dom{0..1}=x. &dom{0..1}=y. &sum{ -1*x; -1*y } <= -2.") == 0);
+    }
+    SECTION("distinct") {
+        // the bound of x becomes equal to the value of y only after the value
+        // of z has been propagated
+        for (auto const *distinct : {"&distinct{ x; y; z }.", "&distinct{ 0-x; 0-y; 0-z }."}) {
+            REQUIRE(choices("&dom{0..2}=x. &dom{1..1}=y. &dom{2..6}=z. &sum{ y; z } <= 3. " + std::string{distinct}) ==
+                    0);
+            REQUIRE(choices("&dom{4..6}=x. &dom{5..5}=y. &dom{0..4}=z. &sum{ y; z } >= 9. " + std::string{distinct}) ==
+                    0);
+        }
+    }
+}
+
 TEST_CASE_METHOD(Fixture, "conditional sum", "[solving]") {
     SECTION("basic") {
         REQUIRE(solve("a. &sum{ x : a } = 5.") == S({"a x=5"}));
