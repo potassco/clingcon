@@ -719,11 +719,8 @@ auto Solver::check(AbstractClauseCreator &cc, bool check_state) -> bool {
     while (true) {
         // Note: This integrates any facts that have not been integrated yet on
         // the top level.
-        if (!factmap_.empty()) {
-            assert(ass.decision_level() == 0);
-            if (!update_domain_(cc, TRUE_LIT)) {
-                return false;
-            }
+        if (!propagate_facts(cc)) {
+            return false;
         }
 
         // update the bounds of the constraints and enqueue affected ones
@@ -883,16 +880,22 @@ void Solver::update() {
     }
 }
 
-auto Solver::update_bounds(AbstractClauseCreator &cc, Solver &other, bool check_state) -> bool {
+auto Solver::restrict_bounds(AbstractClauseCreator &cc, VarState &vs, val_t lower, val_t upper) -> bool {
     // add a fact ensuring that the view is less than or equal to bound
-    auto update = [&](auto view, val_t bound) -> bool {
+    auto restrict = [&](auto view, val_t bound) -> bool {
         return view.upper() <= bound || cc.add_clause(std::to_array({view.update_literal(*this, cc, bound, true)}));
     };
+    return restrict(View<false>{vs}, upper) &&restrict(View<true>{vs}, -lower);
+}
 
+auto Solver::propagate_facts(AbstractClauseCreator &cc) -> bool {
+    return factmap_.empty() || update_domain_(cc, TRUE_LIT);
+}
+
+auto Solver::update_bounds(AbstractClauseCreator &cc, Solver &other, bool check_state) -> bool {
     auto it = var2vs_.begin();
     for (auto const &vs_other : other.var2vs_) {
-        auto &vs = *it++;
-        if (!update(View<false>{vs}, vs_other.upper_bound()) || !update(View<true>{vs}, -vs_other.lower_bound())) {
+        if (!restrict_bounds(cc, *it++, vs_other.lower_bound(), vs_other.upper_bound())) {
             return false;
         }
     }

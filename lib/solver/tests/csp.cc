@@ -532,6 +532,9 @@ TEST_CASE_METHOD(Fixture, "large values", "[solving]") {
 }
 
 TEST_CASE_METHOD(Fixture, "conditional sum", "[solving]") {
+    // Note: this example is only fast if the domains of the auxiliary variables
+    // are considered before propagating constraints
+    REQUIRE(solve("{p; q}. &dom{-2..0} = x. &dom{-6..2} = y. &sum{ -2*x : p; -2*y : not q } = 3.") == S({}));
     SECTION("basic") {
         REQUIRE(solve("a. &sum{ x : a } = 5.") == S({"a x=5"}));
         REQUIRE(solve("{a}. &sum{ x : a } = 5.") == S({"a x=5"}));

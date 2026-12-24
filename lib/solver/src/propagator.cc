@@ -492,34 +492,39 @@ auto Propagator::simplify_(AbstractClauseCreator &cc) -> bool {
         }
         Solver &master; // NOLINT
     } reset{master};
-    while (master.simplify(cc, config_.check_state)) {
-        // NOTE: this loop is somewhat dangerous because it might be possible
-        // to construct examples that require many iterations.
-        auto refined = false;
+
+    // Restrict auxiliary variables using the bounds of the variables they depend
+    // on. Returns whether the bounds of some auxiliary variable changed or
+    // nothing in case of a conflict.
+    auto restrict_aux = [&]() -> std::optional<bool> {
+        auto changed = false;
         for (auto [var_lit, aux] : aux_map_) {
             if (var_lit.first != INVALID_VAR) {
-                auto &vs_var = master.var_state(var_lit.first);
+                auto const &vs_var = master.var_state(var_lit.first);
                 auto &vs_aux = master.var_state(aux);
-                auto lo = std::min(val_t{0}, vs_var.lower_bound());
-                auto hi = std::max(val_t{0}, vs_var.upper_bound());
-                if (lo > vs_aux.lower_bound()) {
-                    refined = true;
-                    auto lit = master.update_literal(cc, vs_aux, lo - 1, TruthValue::False);
-                    if (!cc.add_clause(std::to_array({-lit}))) {
-                        return false;
-                    }
-                }
-                if (hi < vs_aux.upper_bound()) {
-                    refined = true;
-                    auto lit = master.update_literal(cc, vs_aux, hi, TruthValue::True);
-                    if (!cc.add_clause(std::to_array({lit}))) {
-                        return false;
-                    }
+                auto lower = std::min(val_t{0}, vs_var.lower_bound());
+                auto upper = std::max(val_t{0}, vs_var.upper_bound());
+                changed = changed || lower > vs_aux.lower_bound() || upper < vs_aux.upper_bound();
+                if (!master.restrict_bounds(cc, vs_aux, lower, upper)) {
+                    return std::nullopt;
                 }
             }
         }
-        if (!refined) {
-            return true;
+        return changed;
+    };
+
+    // Note: Domains are integrated before propagating constraints for the first
+    // time. Otherwise, auxiliary variables would start with the largest possible
+    // domain, for which propagation can be very slow.
+    if (!master.propagate_facts(cc) || !restrict_aux().has_value()) {
+        return false;
+    }
+    while (master.simplify(cc, config_.check_state)) {
+        // NOTE: this loop is somewhat dangerous because it might be possible
+        // to construct examples that require many iterations.
+        auto changed = restrict_aux();
+        if (!changed.has_value() || !*changed) {
+            return changed.has_value();
         }
     }
     return false;

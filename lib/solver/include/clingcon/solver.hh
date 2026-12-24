@@ -564,6 +564,16 @@ class Solver {
     //! integrate all bounds.
     [[nodiscard]] auto update_bounds(AbstractClauseCreator &cc, Solver &other, bool check_state) -> bool;
 
+    //! Restrict the values of a variable to the given range on the top level.
+    //!
+    //! The bounds of the variable are updated by the next call to
+    //! Solver::propagate_facts or Solver::simplify.
+    [[nodiscard]] auto restrict_bounds(AbstractClauseCreator &cc, VarState &vs, val_t lower, val_t upper) -> bool;
+
+    //! Integrate pending facts into the bounds of variables without propagating
+    //! constraints.
+    [[nodiscard]] auto propagate_facts(AbstractClauseCreator &cc) -> bool;
+
     //! Adds a new VarState object and returns its index;
     [[nodiscard]] auto add_variable(val_t min_int, val_t max_int) -> var_t;
 
