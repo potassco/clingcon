@@ -181,16 +181,15 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         auto ass = cc.assignment();
         auto clit = constraint_.literal();
 
-        // calculate the first value that would violate the constraint
-        auto delta = ceildiv<sum_t>(slack + 1, co);
-        auto value = view.lower() + delta;
-        assert(slack - (co * delta) < 0 && 0 <= slack - (co * (delta - 1)));
-
-        // values above the upper bound are already excluded
-        if (value > view.upper()) {
+        // no value violates the constraint
+        if (co * (static_cast<sum_t>(view.upper()) - view.lower()) <= slack) {
             return true;
         }
-        auto bound = static_cast<val_t>(value - 1);
+
+        // calculate the first value that violates the constraint
+        auto delta = (slack / co) + 1;
+        auto bound = static_cast<val_t>(view.lower() + delta - 1);
+        assert(slack - (co * delta) < 0 && 0 <= slack - (co * (delta - 1)));
 
         // the literal has already been propagated
         if (view.has_literal(bound) && ass.is_true(view.get_literal(solver, cc, bound))) {
