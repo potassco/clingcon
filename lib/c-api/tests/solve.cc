@@ -419,4 +419,61 @@ TEST_CASE_METHOD(Fixture, "solving task-assignment", "[clingo]") {
     REQUIRE(solve(ctl) == sols());
 }
 
+TEST_CASE_METHOD(Fixture, "configuration values", "[clingo]") {
+    auto check = [this](char const *key, std::string_view value, std::string_view expected) -> void {
+        CAPTURE(key, value);
+        cfg[key] = value;
+        REQUIRE(cfg[key].value() == expected);
+    };
+    for (auto const *key :
+         {"clingcon.shift_constraints", "clingcon.sort_constraints", "clingcon.literals_only",
+          "clingcon.add_order_clauses", "clingcon.check_solution", "clingcon.check_state", "clingcon.refine_reasons",
+          "clingcon.refine_introduce", "clingcon.propagate_chain", "clingcon.split_all"}) {
+        check(key, "no", "no");
+        check(key, "yes", "yes");
+    }
+    check("clingcon.translate_clauses", "10,20", "10,20");
+    check("clingcon.translate_pb", "0.5", "0.5");
+    check("clingcon.translate_distinct", "11", "11");
+    check("clingcon.translate_opt", "12", "12");
+    check("clingcon.min_int", "-13", "-13");
+    check("clingcon.max_int", "14", "14");
+    check("clingcon.order_heuristic", "max-chain", "max-chain");
+    check("clingcon.order_heuristic", "no", "none");
+    check("clingcon.sign_value", "+", "+");
+    check("clingcon.sign_value", "-", "-");
+    check("clingcon.sign_value", "15", "15");
+    REQUIRE_THROWS(cfg["clingcon.split_all"] = "maybe");
+    REQUIRE_THROWS(cfg["clingcon.order_heuristic"] = "unknown");
+    REQUIRE_THROWS(cfg["clingcon.max_int"] = "x");
+}
+
+TEST_CASE_METHOD(Fixture, "configured bounds", "[clingo]") {
+    cfg["clingcon.min_int"] = "2";
+    cfg["clingcon.max_int"] = "3";
+    theory.rewrite(lib, ctl, "&dom { 0..5 } = a.\n");
+    ctl.ground();
+    theory.prepare(ctl);
+    auto result = solve(ctl);
+    REQUIRE(result == (RV{{{{sym_a, 2}}, {}}, {{{sym_a, 3}}, {}}}));
+}
+
+TEST_CASE_METHOD(Fixture, "lookup symbols", "[clingo]") {
+    theory.rewrite(lib, ctl, "&sum { -f(1) } = 5.\n&sum { a } = 6.\n");
+    ctl.ground();
+    theory.prepare(ctl);
+    auto count = 0;
+    for (auto &&m : ctl.start_solve({}, Clingo::SolveFlags::yield)) {
+        ++count;
+        auto ass = theory.assignment(m.thread_id());
+        auto idx = ass.lookup(sym_a);
+        REQUIRE(idx.has_value());
+        auto [sym, val] = ass.at(*idx);
+        REQUIRE(sym == sym_a);
+        REQUIRE(std::get<int>(val) == 6);
+        REQUIRE(!ass.lookup(sym_b).has_value());
+    }
+    REQUIRE(count == 1);
+}
+
 } // namespace Clingcon

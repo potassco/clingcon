@@ -585,7 +585,7 @@ struct clingcon_theory {
     static auto register_(void *self, clingo_control_t *control) -> bool {
         CLINGO_TRY {
             auto *theory = static_cast<clingcon_theory *>(self);
-            auto theory_cfg = theory->propagator.config();
+            auto &theory_cfg = theory->propagator.config();
             auto ctl = Clingo::Control{control, true};
             auto cnf = ctl.config();
             cnf.add("clingcon", "CSP Options");
