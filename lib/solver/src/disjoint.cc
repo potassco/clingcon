@@ -27,6 +27,8 @@
 
 #include <algorithm>
 #include <iterator>
+#include <limits>
+#include <ranges>
 
 namespace Clingcon {
 
@@ -42,6 +44,7 @@ class DisjointConstraintState final : public AbstractConstraintState {
         val_t right;
         val_t weight;
         bool changed; //!< whether a bound changed since the last propagation
+        val_t next;   //!< largest weight of the intervals after this one
         sum_t u;      //!< earliest end of all intervals starting at or after this one
     };
 
@@ -57,10 +60,14 @@ class DisjointConstraintState final : public AbstractConstraintState {
 
         [[nodiscard]] static auto upper(Interval const &i) -> val_t { return negated ? -i.left : i.right; }
 
-        //! Propagate the new lower bound b of an interval.
-        [[nodiscard]] auto update_bound(std::vector<lit_t> &reason, Interval &i, val_t b) -> bool {
+        //! Propagate that interval k starts after all intervals in the window
+        //! [a, upper(i)] have ended.
+        [[nodiscard]] auto update_bound(It k, val_t a, val_t end, It i) -> bool {
             auto ass = cc.assignment();
-            auto view = View<negated>{solver.var_state(i.var)};
+            if (ass.is_false(clit)) {
+                return true;
+            }
+            auto view = View<negated>{solver.var_state(k->var)};
             // Note: we cap the new lower bound here to the upper bound to
             // avoid introducing variables above the upper bound. It is
             // possible to introduce a new variable, but it would have to be
@@ -71,7 +78,7 @@ class DisjointConstraintState final : public AbstractConstraintState {
             // See for example the sum constraint state, which refines
             // reasons in the hope of getting better conflict but making
             // sure to avoid the above-mentioned cases.
-            auto value = std::min((negated ? b + i.weight - 1 : b) - 1, view.upper());
+            auto value = std::min(negated ? end + k->weight - 1 : end, view.upper());
             // bounds are only propagated if the constraint literal is true
             if (!ass.is_true(clit) && value < view.upper()) {
                 return true;
@@ -80,11 +87,14 @@ class DisjointConstraintState final : public AbstractConstraintState {
             if (ass.is_true(lit)) {
                 return true;
             }
+            auto &reason = calculate_reason(a, i + 1);
             reason.emplace_back(view.get_literal(solver, cc, view.lower() - 1));
             reason.emplace_back(lit);
             return cc.add_clause(reason);
         }
 
+        //! Get the reason for the intervals up to but excluding j starting at or
+        //! after a.
         [[nodiscard]] auto calculate_reason(val_t a, It j) -> std::vector<lit_t> & {
             auto ass = cc.assignment();
             auto &reason = solver.temp_reason();
@@ -92,10 +102,8 @@ class DisjointConstraintState final : public AbstractConstraintState {
                 reason.emplace_back(-clit);
             }
             for (auto i = begin; i != j; ++i) {
-                // Since [a, b] is a maximal hall interval, the reason
-                // includes all variables contained in the range [a, b].
-                // Because b is the current upper bound, all upper
-                // bounds of intervals k are smaller or equal than b.
+                // Note: Intervals are ordered by upper bounds. Hence, the
+                // intervals end at or before the last one.
                 if (lower(*i) >= a) {
                     auto &vs = solver.var_state(i->var);
                     auto l = solver.get_literal(cc, vs, vs.lower_bound() - 1);
@@ -111,58 +119,83 @@ class DisjointConstraintState final : public AbstractConstraintState {
             return reason;
         }
 
-        //! Propagate hall interval [a, b].
-        [[nodiscard]] auto propagate(val_t a, val_t b, It i) -> bool {
-            std::vector<lit_t> *reason{nullptr};
-            size_t size{0};
-            for (auto j = i + 1; j != end; ++j) {
-                if (lower(*j) >= a && lower(*j) <= b) {
-                    if (reason == nullptr) {
-                        reason = &calculate_reason(a, i + 1);
-                        size = reason->size();
+        //! Propagate intervals that do not fit into a window.
+        //!
+        //! For each interval j up to i, the intervals up to i starting at or
+        //! after j have to be placed in the window [lower(j), upper(i)] and end at
+        //! j->u or later. If an interval k after i starting at or after j does not
+        //! fit into the window, too, it has to be placed after all of them. The
+        //! interval j with the largest value j->u gives both the strongest
+        //! condition and the strongest bound.
+        [[nodiscard]] auto propagate(It i) -> bool {
+            if (order.empty()) {
+                for (auto i = begin; i != end; ++i) {
+                    order.emplace_back(i);
+                }
+                std::ranges::sort(
+                    order, [](auto a, auto b) -> auto { return std::pair{lower(*a), a} < std::pair{lower(*b), b}; });
+            }
+            auto push = [&](It k, It j, sum_t bound) -> bool {
+                return bound < lower(*k) || update_bound(k, lower(*j), static_cast<val_t>(bound), i);
+            };
+            // intervals k starting at or after j
+            auto j = end;
+            for (auto k : order) {
+                if (k <= i) {
+                    if (j == end || k->u >= j->u) {
+                        j = k;
                     }
-                    if (!update_bound(*reason, *j, b + 1)) {
-                        return false;
-                    }
-                    if (cc.assignment().is_false(clit)) {
-                        return true;
-                    }
-                    reason->resize(size);
+                } else if (j != end && j->u + k->weight > upper(*i) && !push(k, j, j->u)) {
+                    return false;
+                }
+            }
+            // intervals k starting before j
+            // Note: The intervals after k starting with the first one have to be
+            // placed in the window. Together, they are at least as long as the
+            // value of variable length.
+            j = end;
+            sum_t bound = 0;
+            sum_t length = 0;
+            for (auto k : std::views::reverse(order)) {
+                if (k <= i) {
+                    bound = j == end ? k->u : std::max(bound, k->u);
+                    length = std::max(length, k->u - lower(*k) + 1);
+                    j = k;
+                } else if (j != end && lower(*k) + (length + k->weight - 1) > upper(*i) && !push(k, j, bound)) {
+                    return false;
                 }
             }
             return true;
         }
 
         [[nodiscard]] auto insert(It i) -> bool {
-            auto k = end;
-
             i->u = lower(*i) + i->weight - 1;
-
+            auto max_u = std::numeric_limits<sum_t>::min();
             for (auto j = begin; j != i; ++j) {
                 if (lower(*j) < lower(*i)) {
                     j->u += i->weight;
                     if (j->u > upper(*i)) {
                         return cc.add_clause(calculate_reason(lower(*j), i + 1));
                     }
-                    if (j->u == upper(*i) && (k == end || lower(*j) < lower(*k))) {
-                        k = j;
-                    }
                 } else {
                     i->u += j->weight;
                 }
+                max_u = std::max(max_u, j->u);
             }
-
             if (i->u > upper(*i)) {
                 return cc.add_clause(calculate_reason(lower(*i), i + 1));
             }
-            if (i->u == upper(*i) && (k == end || lower(*i) < lower(*k))) {
-                k = i;
-            }
-
-            return k == end || propagate(lower(*k), upper(*i), i);
+            // nothing can be propagated if the longest remaining interval fits
+            return std::max(max_u, i->u) + i->next <= upper(*i) || propagate(i);
         }
 
         [[nodiscard]] auto propagate() -> bool {
+            val_t next = 0;
+            for (auto i = end; i != begin;) {
+                --i;
+                i->next = next;
+                next = std::max(next, i->weight);
+            }
             for (auto i = begin; i != end; ++i) {
                 if (!insert(i)) {
                     return false;
@@ -188,7 +221,7 @@ class DisjointConstraintState final : public AbstractConstraintState {
                     min = std::min(lower(*it), min);
                     has_change = has_change || it->changed;
                 }
-                if (has_change && !Algorithm{solver, cc, it.base(), je, clit}.propagate()) {
+                if (has_change && !Algorithm{solver, cc, it.base(), je, clit, {}}.propagate()) {
                     return false;
                 }
             }
@@ -200,13 +233,14 @@ class DisjointConstraintState final : public AbstractConstraintState {
         It begin;
         It end;
         lit_t clit;
+        std::vector<It> order; //!< intervals ordered by lower bounds (if needed)
     };
 
   public:
     explicit DisjointConstraintState(DisjointConstraint &constraint) : constraint_{constraint} {
         intervals_.reserve(constraint.size());
         for (auto const &[val, var] : constraint_) {
-            intervals_.emplace_back(Interval{var, 0, 0, val, true, 0});
+            intervals_.emplace_back(Interval{var, 0, 0, val, true, 0, 0});
         }
     }
 

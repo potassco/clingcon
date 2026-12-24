@@ -437,7 +437,7 @@ TEST_CASE_METHOD(Fixture, "nsum") {
 
 TEST_CASE_METHOD(Fixture, "propagation strength", "[solving]") {
     // solve without translation and return the number of choices
-    auto choices = [this](std::string const &str) -> double {
+    auto choices = [this](std::string const &str, bool satisfiable = true) -> double {
         auto ctl = Clingo::Control{lib, {"0"}};
         auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
         prp.config() = make_config(0, 0, 0, 0, 0, DEFAULT_MIN_INT, DEFAULT_MAX_INT, true, false, false);
@@ -450,7 +450,7 @@ TEST_CASE_METHOD(Fixture, "propagation strength", "[solving]") {
         });
         ctl.join(prg);
         ctl.ground();
-        REQUIRE(ctl.solve().satisfiable());
+        REQUIRE(ctl.solve().satisfiable() == satisfiable);
         return ctl.stats()["solving"]["solvers"]["choices"].value();
     };
     SECTION("sum") {
@@ -472,6 +472,12 @@ TEST_CASE_METHOD(Fixture, "propagation strength", "[solving]") {
         // which is only possible after b has been propagated
         REQUIRE(choices("&dom{1..1}=a. &dom{1..2}=b. &dom{4..5}=x. &dom{0..5}=y. &sum{ y; -1*b } >= 3. "
                         "&disjoint{ a@1; b@1; x@1; y@1 }.") == 0);
+        // intervals that do not fit into a window with others are pushed
+        REQUIRE(choices("&dom{0..1}=a. &dom{0..2}=x. &disjoint{ a@2; x@2 }.") == 0);
+        REQUIRE(choices("&dom{1..2}=a. &dom{0..2}=x. &disjoint{ a@2; x@2 }.") == 0);
+        // the interval starts before the ones in the window, which have equal bounds
+        REQUIRE(choices("&dom{5..6}=a. &dom{5..6}=b. &dom{4..6}=x. &disjoint{ a@1; b@1; x@2 }.", false) == 0);
+        REQUIRE(choices("&dom{-6.. -5}=a. &dom{-6.. -5}=b. &dom{-7.. -5}=x. &disjoint{ a@1; b@1; x@2 }.", false) == 0);
     }
 }
 
