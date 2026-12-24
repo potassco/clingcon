@@ -396,12 +396,7 @@ class InitClauseCreator final : public AbstractClauseCreator {
     //! Add a weight constraint of form `lit == (wlits <= bound)`.
     [[nodiscard]] auto add_weight_constraint(lit_t lit, Clingo::WeightedLiteralSpan wlits, val_t bound,
                                              Clingo::WeightConstraintType type) -> bool {
-        auto ass = assignment();
-        if (ass.is_true(lit)) {
-            if (type == Clingo::WeightConstraintType::implication_left) {
-                return true;
-            }
-        } else if (ass.is_false(lit) && (type == Clingo::WeightConstraintType::implication_right)) {
+        if (is_satisfied_(lit, type)) {
             return true;
         }
 
@@ -431,6 +426,12 @@ class InitClauseCreator final : public AbstractClauseCreator {
         clauses_ = Clause();
 
         for (auto const &[lit, wlits, bound, type] : weight_constraints_) {
+            // Note: The literal might have been assigned by a constraint added
+            // before. Clasp does not handle this case correctly for
+            // implications.
+            if (is_satisfied_(lit, type)) {
+                continue;
+            }
             auto inv = type == Clingo::WeightConstraintType::implication_left
                            ? Clingo::WeightConstraintType::implication_right
                            : Clingo::WeightConstraintType::implication_left;
@@ -449,6 +450,13 @@ class InitClauseCreator final : public AbstractClauseCreator {
     }
 
   private:
+    //! Check if a weight constraint is satisfied because of its literal alone.
+    [[nodiscard]] auto is_satisfied_(lit_t lit, Clingo::WeightConstraintType type) const -> bool {
+        auto ass = assignment();
+        return (type == Clingo::WeightConstraintType::implication_left && ass.is_true(lit)) ||
+               (type == Clingo::WeightConstraintType::implication_right && ass.is_false(lit));
+    }
+
     auto new_literal(lit_t lit) -> lit_t override {
         ++stats_.num_literals;
         if (state_ == InitState::Translate) {

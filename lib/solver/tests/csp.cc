@@ -28,6 +28,54 @@
 
 using namespace Clingcon;
 
+namespace {
+
+//! Propagator adding two weight constraints over the same literal.
+//!
+//! The first one determines the value of literal `p`, which already satisfies
+//! the second one independent of the value of literal `x`.
+class WeightConstraints final : public Clingo::Propagator {
+  public:
+    WeightConstraints(Clingo::Library lib, Clingo::WeightConstraintType type) : lib_{std::move(lib)}, type_{type} {}
+
+  private:
+    void do_init(Clingo::Assignment assignment, Clingo::PropagateInit init) override {
+        auto stats = Statistics{};
+        auto cc = InitClauseCreator{assignment, init, stats};
+        auto lit = [&](char const *name) -> lit_t {
+            return init.solver_literal(init.base().get(Clingo::Function(lib_, name, {})).value().literal());
+        };
+        auto p = lit("p");
+        auto x = lit("x");
+        std::vector<Clingo::WeightedLiteral> fixed{{TRUE_LIT, 1}};
+        if (type_ == Clingo::WeightConstraintType::implication_right) {
+            fixed.emplace_back(TRUE_LIT, 1);
+        }
+        std::vector<Clingo::WeightedLiteral> open{{x, 1}, {TRUE_LIT, 1}};
+        REQUIRE(cc.add_weight_constraint(p, fixed, 1, type_));
+        REQUIRE(cc.add_weight_constraint(p, open, 1, type_));
+        REQUIRE(cc.commit());
+        REQUIRE(assignment.value(p) == (type_ == Clingo::WeightConstraintType::implication_left));
+        REQUIRE(!assignment.value(x).has_value());
+    }
+
+    Clingo::Library lib_;
+    Clingo::WeightConstraintType type_;
+};
+
+} // namespace
+
+TEST_CASE_METHOD(Fixture, "weight constraints", "[solving]") {
+    for (auto type :
+         {Clingo::WeightConstraintType::implication_left, Clingo::WeightConstraintType::implication_right}) {
+        auto ctl = Clingo::Control{lib, {"0"}};
+        ctl.register_propagator(std::make_unique<WeightConstraints>(lib, type));
+        ctl.parse_string("{ p; x }.");
+        ctl.ground();
+        REQUIRE(ctl.solve().satisfiable());
+    }
+}
+
 TEST_CASE_METHOD(Fixture, "disjoint", "[solving]") {
     REQUIRE(solve("&dom{1..2}=x. &dom{1..1}=y. {a}. &disjoint{x@1;y@1} :- a.") ==
             S({"a x=2 y=1", "x=1 y=1", "x=2 y=1"}));
