@@ -26,6 +26,7 @@
 #include "clingcon/view.hh"
 
 #include <algorithm>
+#include <functional>
 
 namespace Clingcon {
 
@@ -64,13 +65,10 @@ class NonlinearConstraintState final : public AbstractConstraintState {
 
     //! Propagates the constraint.
     //!
-    //! TODO: So far, only the linear term is propagated. The nonlinear term
-    //! should be propagated, too. For example, a better upper bound for `x*y`
-    //! gives an upper bound for `x` if `y` is positive. The case that `y` is
-    //! negative should be similar. The remaining cases are more complicated
-    //! because the bound excludes an interval in the middle of the domain. Then,
-    //! something can be propagated only if one end of the domain is excluded as
-    //! well.
+    //! The bounds of both the variable in the linear term and the variables in
+    //! the nonlinear term are propagated. The latter only happens if the sign of
+    //! the other variable is fixed. Otherwise, there is either no bound or the
+    //! constraint excludes values in the middle of the domain.
     [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc) -> bool override {
 
         auto ass = cc.assignment();
@@ -90,34 +88,25 @@ class NonlinearConstraintState final : public AbstractConstraintState {
         if (lower_xy > limit_(lower_z)) {
             auto &reason = solver.temp_reason();
             add_nonlinear_reason_(solver, cc, reason);
-            if (constraint_.has_var_z()) {
-                reason.emplace_back(visit_z_(
-                    solver, [&](auto view, sum_t) -> lit_t { return view.get_literal(solver, cc, view.lower() - 1); }));
-            }
+            add_linear_reason_(solver, cc, reason);
             reason.emplace_back(-clit);
             solver.mark_inactive(*this);
             return cc.add_clause(reason);
         }
 
         // bounds are only propagated if the constraint literal is true
-        if (!ass.is_true(clit) || lower_xy <= limit_(upper_z)) {
+        if (!ass.is_true(clit)) {
             return true;
         }
 
-        // propagate the linear term: z <= floor((rhs - lower_xy) / co)
-        // Note: The product cannot overflow because its value lies between
-        // rhs-upper_z and rhs-lower_z.
-        assert(constraint_.has_var_z());
-        auto slack = constraint_.rhs() - (co_xy_() * lower_xy);
-        return visit_z_(solver, [&](auto view, sum_t co) -> bool {
-            auto bound = floordiv(slack, co);
-            assert(view.lower() <= bound && bound < view.upper());
-            auto &reason = solver.temp_reason();
-            add_nonlinear_reason_(solver, cc, reason);
-            reason.emplace_back(-clit);
-            reason.emplace_back(view.get_literal(solver, cc, static_cast<val_t>(bound)));
-            return cc.add_clause(reason);
-        });
+        if (lower_xy > limit_(upper_z) && !propagate_linear_(solver, cc, lower_xy)) {
+            return false;
+        }
+        auto var_x = constraint_.var_x();
+        auto var_y = constraint_.var_y();
+        auto limit = limit_(lower_z);
+        return propagate_factor_(solver, cc, var_x, var_y, limit) &&
+               (var_x == var_y || propagate_factor_(solver, cc, var_y, var_x, limit));
     }
 
     [[nodiscard]] auto check_solution(Solver const &solver) const -> bool override {
@@ -160,13 +149,114 @@ class NonlinearConstraintState final : public AbstractConstraintState {
                             upper_x * vs_y.upper_bound()});
     }
 
-    //! Add literals explaining the bounds of the nonlinear term.
+    //! Call the given function with views on the given variables of the
+    //! nonlinear term such that the product of the views is equal to the
+    //! nonlinear term and the second view is non-negative.
     //!
-    //! TODO: In general, the bounds depend on the lower and upper bounds of both
-    //! variables. But there are cases where some of them are not required. For
-    //! example, if all bounds are positive, the term is monotone.
+    //! If the sign of the second variable is not fixed, the function is not
+    //! called and the given default is returned.
+    template <class F>
+    [[nodiscard]] auto visit_factors_(Solver &solver, var_t var_a, var_t var_b, bool otherwise, F &&f) const -> bool {
+        auto &vs_b = solver.var_state(var_b);
+        if (vs_b.lower_bound() < 0 && vs_b.upper_bound() > 0) {
+            return otherwise;
+        }
+        val_t sign_b = vs_b.lower_bound() >= 0 ? 1 : -1;
+        val_t sign_a = constraint_.co_a() > 0 ? sign_b : -sign_b;
+        return with_view(solver.var_state(var_a), sign_a, [&](auto a, sum_t) -> bool {
+            return with_view(vs_b, sign_b,
+                             [&](auto b, sum_t) -> bool { return std::invoke(std::forward<F>(f), a, b); });
+        });
+    }
+
+    //! Propagate the upper bound of the linear term.
+    //!
+    //! This function must only be called if the bound changes.
+    [[nodiscard]] auto propagate_linear_(Solver &solver, AbstractClauseCreator &cc, sum_t lower_xy) const -> bool {
+        // z <= floor((rhs - lower_xy) / co)
+        // Note: The product cannot overflow because its value lies between
+        // rhs-upper_z and rhs-lower_z.
+        auto slack = constraint_.rhs() - (co_xy_() * lower_xy);
+        return visit_z_(solver, [&](auto view, sum_t co) -> bool {
+            auto bound = floordiv(slack, co);
+            assert(view.lower() <= bound && bound < view.upper());
+            auto lit = view.get_literal(solver, cc, static_cast<val_t>(bound));
+            if (cc.assignment().is_true(lit)) {
+                return true;
+            }
+            auto &reason = solver.temp_reason();
+            add_nonlinear_reason_(solver, cc, reason);
+            reason.emplace_back(-constraint_.literal());
+            reason.emplace_back(lit);
+            return cc.add_clause(reason);
+        });
+    }
+
+    //! Propagate the upper bound of factor a in `a*b <= limit`.
+    //!
+    //! Since factor b is non-negative, the bound follows from its smallest value
+    //! if the limit is non-negative and from its largest value otherwise:
+    //!   example: a*b <= 10
+    //!     b >= 3 => a <= 3
+    //!   example: a*b <= -10
+    //!     b >= 0 & b <= 3 => a <= -4
+    [[nodiscard]] auto propagate_factor_(Solver &solver, AbstractClauseCreator &cc, var_t var_a, var_t var_b,
+                                         sum_t limit) const -> bool {
+        return visit_factors_(solver, var_a, var_b, true, [&](auto a, auto b) -> bool {
+            sum_t divisor = limit >= 0 ? b.lower() : b.upper();
+            if (divisor == 0) {
+                return true;
+            }
+            auto bound = floordiv(limit, divisor);
+            assert(a.lower() <= bound);
+            if (bound >= a.upper()) {
+                return true;
+            }
+            auto lit = a.get_literal(solver, cc, static_cast<val_t>(bound));
+            if (cc.assignment().is_true(lit)) {
+                return true;
+            }
+            auto &reason = solver.temp_reason();
+            reason.emplace_back(b.get_literal(solver, cc, b.lower() - 1));
+            if (limit < 0) {
+                reason.emplace_back(-b.get_literal(solver, cc, b.upper()));
+            }
+            add_linear_reason_(solver, cc, reason);
+            reason.emplace_back(-constraint_.literal());
+            reason.emplace_back(lit);
+            return cc.add_clause(reason);
+        });
+    }
+
+    //! Add literals explaining the lower bound of the linear term.
+    void add_linear_reason_(Solver &solver, AbstractClauseCreator &cc, std::vector<lit_t> &reason) const {
+        if (constraint_.has_var_z()) {
+            reason.emplace_back(visit_z_(
+                solver, [&](auto view, sum_t) -> lit_t { return view.get_literal(solver, cc, view.lower() - 1); }));
+        }
+    }
+
+    //! Add literals explaining the lower bound of the nonlinear term.
+    //!
+    //! If the sign of a factor is fixed, not all bounds are necessary:
+    //!   a >= 2  & b >= 3          => a*b >= 6
+    //!   a >= -2 & b >= 0 & b <= 3 => a*b >= -6
     void add_nonlinear_reason_(Solver &solver, AbstractClauseCreator &cc, std::vector<lit_t> &reason) const {
-        for (auto var : {constraint_.var_x(), constraint_.var_y()}) {
+        auto var_x = constraint_.var_x();
+        auto var_y = constraint_.var_y();
+        auto explain = [&](auto a, auto b) -> bool {
+            reason.emplace_back(a.get_literal(solver, cc, a.lower() - 1));
+            reason.emplace_back(b.get_literal(solver, cc, b.lower() - 1));
+            if (a.lower() < 0) {
+                reason.emplace_back(-b.get_literal(solver, cc, b.upper()));
+            }
+            return true;
+        };
+        if (visit_factors_(solver, var_x, var_y, false, explain) ||
+            visit_factors_(solver, var_y, var_x, false, explain)) {
+            return;
+        }
+        for (auto var : {var_x, var_y}) {
             auto &vs = solver.var_state(var);
             reason.emplace_back(-solver.get_literal(cc, vs, vs.upper_bound()));
             reason.emplace_back(solver.get_literal(cc, vs, vs.lower_bound() - 1));

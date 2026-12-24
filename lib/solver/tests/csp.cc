@@ -469,6 +469,15 @@ TEST_CASE_METHOD(Fixture, "propagation strength", "[solving]") {
         REQUIRE(choices("&dom{0..1}=x. &dom{0..1}=y. &sum{ x; y } <= 0.") == 0);
         REQUIRE(choices("&dom{0..1}=x. &dom{0..1}=y. &sum{ -1*x; -1*y } <= -2.") == 0);
     }
+    SECTION("nsum") {
+        // the only solution follows from the bounds of the other factor
+        REQUIRE(choices("&dom{4..9}=x. &dom{3..9}=y. &nsum{ x*y } <= 14.") == 0);
+        REQUIRE(choices("&dom{4..9}=x. &dom{-9.. -3}=y. &nsum{ x*y } >= -14.") == 0);
+        REQUIRE(choices("&dom{-9.. -4}=x. &dom{-9.. -3}=y. &nsum{ 2*x*y } <= 29.") == 0);
+        REQUIRE(choices("&dom{-3..3}=x. &dom{0..3}=y. &nsum{ x*y } <= -9.") == 0);
+        REQUIRE(choices("&dom{-3..3}=x. &dom{0..3}=y. &nsum{ x*y } >= 9.") == 0);
+        REQUIRE(choices("&dom{2..9}=x. &dom{3..9}=y. &dom{-9..0}=z. &nsum{ x*y; -1*z } <= 6.") == 0);
+    }
     SECTION("distinct") {
         // the bound of x becomes equal to the value of y only after the value
         // of z has been propagated
