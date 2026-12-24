@@ -63,6 +63,56 @@ class WeightConstraints final : public Clingo::Propagator {
     Clingo::WeightConstraintType type_;
 };
 
+//! Propagator using one literal for constraints over two variables.
+//!
+//! Literal `p` is equivalent to `x <= 1` and to `co * y <= rhs`. It becomes the
+//! order literal of the first variable. The second one needs its own literal.
+class SharedLiteral final : public Clingo::Propagator {
+  public:
+    SharedLiteral(Clingo::Library lib, val_t co, val_t rhs) : lib_{std::move(lib)}, co_{co}, rhs_{rhs} {}
+
+    [[nodiscard]] auto value(var_t var) const -> val_t { return solver_.get_value(var); }
+
+  private:
+    void do_init(Clingo::Assignment assignment, Clingo::PropagateInit init) override {
+        init.check_mode(Clingo::PropagatorCheckMode::fixpoint);
+        auto cc = InitClauseCreator{assignment, init, stats_};
+        auto p = init.solver_literal(init.base().get(Clingo::Function(lib_, "p", {})).value().literal());
+        auto x = solver_.add_variable(0, 3);
+        auto y = solver_.add_variable(0, 2);
+        REQUIRE(solver_.add_simple(cc, p, 1, x, 1, true));
+        REQUIRE(solver_.add_simple(cc, p, co_, y, rhs_, true));
+        REQUIRE(solver_.simplify(cc, true));
+        REQUIRE(cc.commit());
+    }
+
+    void do_propagate(Clingo::Assignment assignment, Clingo::PropagateControl control,
+                      Clingo::SolverLiteralSpan changes) override {
+        auto cc = ControlClauseCreator{assignment, control, solver_.statistics()};
+        static_cast<void>(solver_.propagate(cc, changes));
+    }
+
+    void do_check(Clingo::Assignment assignment, Clingo::PropagateControl control) override {
+        auto cc = ControlClauseCreator{assignment, control, solver_.statistics()};
+        auto size = assignment.size();
+        if (solver_.check(cc, true) && size == assignment.size() && assignment.is_total()) {
+            solver_.check_full(cc, true);
+        }
+    }
+
+    void do_undo([[maybe_unused]] Clingo::Assignment assignment,
+                 [[maybe_unused]] Clingo::ProgramLiteralSpan changes) noexcept override {
+        solver_.undo();
+    }
+
+    Clingo::Library lib_;
+    val_t co_;
+    val_t rhs_;
+    Config config_;
+    Statistics stats_;
+    Solver solver_{SolverConfig{config_, 0}, stats_.solver_stats(0)};
+};
+
 } // namespace
 
 TEST_CASE_METHOD(Fixture, "weight constraints", "[solving]") {
@@ -74,6 +124,28 @@ TEST_CASE_METHOD(Fixture, "weight constraints", "[solving]") {
         ctl.ground();
         REQUIRE(ctl.solve().satisfiable());
     }
+}
+
+TEST_CASE_METHOD(Fixture, "shared constraint literal", "[solving]") {
+    using Result = std::vector<std::tuple<bool, val_t, val_t>>;
+    auto run = [this](val_t co, val_t rhs) -> Result {
+        auto ctl = Clingo::Control{lib, {"0"}};
+        auto &prp = ctl.register_propagator(std::make_unique<SharedLiteral>(lib, co, rhs));
+        ctl.parse_string("{ p }.");
+        ctl.ground();
+        Result res;
+        for (auto const &model : ctl.start_solve({}, Clingo::SolveFlags::yield)) {
+            res.emplace_back(!model.symbols().empty(), prp.value(0), prp.value(1));
+        }
+        std::ranges::sort(res);
+        return res;
+    };
+    // p <=> y <= 0
+    REQUIRE(run(1, 0) ==
+            Result{{false, 2, 1}, {false, 2, 2}, {false, 3, 1}, {false, 3, 2}, {true, 0, 0}, {true, 1, 0}});
+    // p <=> -y <= -1
+    REQUIRE(run(-1, -1) ==
+            Result{{false, 2, 0}, {false, 3, 0}, {true, 0, 1}, {true, 0, 2}, {true, 1, 1}, {true, 1, 2}});
 }
 
 TEST_CASE_METHOD(Fixture, "disjoint", "[solving]") {
