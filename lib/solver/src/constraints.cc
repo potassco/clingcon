@@ -1657,14 +1657,14 @@ class DisjointConstraintState final : public AbstractConstraintState {
                 // reasons in the hope of getting better conflict but making
                 // sure to avoid the above-mentioned cases.
                 auto val = std::min(b - 1, vs.upper_bound());
-                auto lit = -solver.update_literal(cc, vs, val, reason.empty() ? TruthValue::False : TruthValue::Free);
+                auto lit = -solver.update_literal(cc, vs, val, TruthValue::Free);
                 reason.emplace_back(lit);
                 i->last_left = b;
             } else {
                 reason.emplace_back(-solver.get_literal(cc, vs, vs.upper_bound()));
                 // Note: similar to the note above.
                 auto val = std::max(-b - weight(i) + 1, vs.lower_bound() - 1);
-                auto lit = solver.update_literal(cc, vs, val, reason.empty() ? TruthValue::True : TruthValue::Free);
+                auto lit = solver.update_literal(cc, vs, val, TruthValue::Free);
                 reason.emplace_back(lit);
                 i->last_right = -b;
             }
@@ -1864,7 +1864,7 @@ class DisjointConstraintState final : public AbstractConstraintState {
             auto l = vs.lower_bound();
             auto u = vs.upper_bound() + val;
             if (assignment.intersects(l, u)) {
-                throw std::logic_error("invalid assignment to distinct constraint");
+                throw std::logic_error("invalid disjoint constraint");
             }
             assignment.add(l, u);
         }

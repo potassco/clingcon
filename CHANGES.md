@@ -6,8 +6,17 @@
 - count each element of a theory atom and each of its ground instances (multiset semantics)
 - add support for Python scripts to the `clingcon` application (replaces option `--enable-python`)
 - add support for incremental solving and `main` functions in scripts
+- add support for conditions in elements of `&sum` constraints (#122)
 - fix constants in objectives and distinct constraints when solving multiple times
 - fix distinct constraints with elements that have equal fixed values
+- fix nonlinear constraints (`&nsum`) that are not facts or have negative linear coefficients
+- fix an assertion failure with `--order-heuristic=max-chain`
+
+## clingcon 5.2.2
+
+- improve build scripts (#123)
+- extend syntax of `&dom` directives
+- extend syntax of `&diff` atoms
 
 ## clingcon 5.2.1
 
