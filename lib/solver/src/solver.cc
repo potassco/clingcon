@@ -175,51 +175,16 @@ class Solver::Level {
         solver.todo_.clear();
     }
 
-    //! Remove the constraint state from the propagation state.
-    void remove_constraint(Solver &solver, AbstractConstraintState &cs) const {
-        static_cast<void>(level_);
-        assert(level_ == 0);
-
-        if (cs.marked_inactive()) {
-            cs.mark_active();
-            solver.inactive_.erase(std::ranges::find(solver.inactive_, &cs));
-        }
-        if (cs.marked_todo()) {
-            cs.mark_todo(false);
-            solver.todo_.erase(std::ranges::find(solver.todo_, &cs));
-        }
-    }
-
     //! Remove a set of constraints from the propagation state.
-    template <class F> void remove_constraints(Solver &solver, F in_removed) const {
+    template <class F> void remove_constraints(Solver &solver, F const &in_removed) const {
         static_cast<void>(level_);
         assert(level_ == 0);
 
         for (auto &watches : solver.var_watches_) {
-            watches.erase(std::remove_if(watches.begin(), watches.end(),
-                                         [in_removed](auto &watch) -> auto { return in_removed(*watch.second); }),
-                          watches.end());
+            erase_if(watches, [&](auto const &watch) -> bool { return in_removed(*watch.second); });
         }
-
-        solver.inactive_.erase(std::remove_if(solver.inactive_.begin(), solver.inactive_.end(),
-                                              [in_removed](auto *cs) -> auto {
-                                                  if (!in_removed(*cs)) {
-                                                      return false;
-                                                  }
-                                                  cs->mark_active();
-                                                  return true;
-                                              }),
-                               solver.inactive_.end());
-
-        solver.todo_.erase(std::remove_if(solver.todo_.begin(), solver.todo_.end(),
-                                          [in_removed](auto *cs) -> auto {
-                                              if (!in_removed(*cs)) {
-                                                  return false;
-                                              }
-                                              cs->mark_todo(false);
-                                              return true;
-                                          }),
-                           solver.todo_.end());
+        erase_if(solver.inactive_, [&](auto *cs) -> bool { return in_removed(*cs); });
+        erase_if(solver.todo_, [&](auto *cs) -> bool { return in_removed(*cs); });
     }
 
     //! Copy the given level.
@@ -230,22 +195,18 @@ class Solver::Level {
     static void copy_state(Solver &solver, Solver const &master) {
         assert(solver.levels_.size() == 1 && master.levels_.size() == 1);
 
-        auto &lvl = solver.levels_.front();
-        auto const &lvl_master = master.levels_.front();
+        // Note: There is nothing to undo on the top level.
+        assert(solver.undo_lower_.empty() && master.undo_lower_.empty());
+        assert(solver.undo_upper_.empty() && master.undo_upper_.empty());
+        assert(solver.removed_var_watches_.empty() && master.removed_var_watches_.empty());
 
         // copy bound changes
-        lvl.undo_lower_offset_ = lvl_master.undo_lower_offset_;
-        solver.undo_lower_ = master.undo_lower_;
         solver.ldiff_ = master.ldiff_;
         solver.in_ldiff_ = master.in_ldiff_;
-
-        lvl.undo_upper_offset_ = lvl_master.undo_upper_offset_;
-        solver.undo_upper_ = master.undo_upper_;
         solver.udiff_ = master.udiff_;
         solver.in_udiff_ = master.in_udiff_;
 
         // copy inactive
-        lvl.inactive_offset_ = lvl_master.inactive_offset_;
         solver.inactive_.clear();
         solver.inactive_.reserve(master.inactive_.size());
         for (auto *cs : master.inactive_) {
@@ -258,14 +219,6 @@ class Solver::Level {
             for (auto &watch : var_watches) {
                 watch.second = &solver.constraint_state(watch.second->constraint());
             }
-        }
-
-        // copy removed watches
-        lvl.removed_var_watches_offset_ = lvl_master.removed_var_watches_offset_;
-        solver.removed_var_watches_.clear();
-        solver.removed_var_watches_.reserve(master.removed_var_watches_.size());
-        for (auto const &[var, val, cs] : master.removed_var_watches_) {
-            solver.removed_var_watches_.emplace_back(var, val, &solver.constraint_state(cs->constraint()));
         }
 
         // copy todo queue
@@ -333,12 +286,7 @@ class Solver::LitmapEntry {
 
     [[nodiscard]] static auto map_offset(lit_t lit) -> size_t { return std::abs(lit) - 1; }
 
-    [[nodiscard]] auto map_lit(size_t offset) const -> lit_t { return prev_ != 0 ? add_sign_(offset + 1) : 0; }
-
   private:
-    [[nodiscard]] auto add_sign_(size_t offset) const -> val_t {
-        return sign_ == 1 ? -static_cast<val_t>(offset) : static_cast<val_t>(offset);
-    }
     [[nodiscard]] static auto get_sign_(lit_t lit) -> var_t { return lit > 0 ? 1 : 0; }
 
     var_t var_ : 31;
@@ -504,26 +452,24 @@ auto Solver::update_literal(AbstractClauseCreator &cc, VarState &vs, val_t value
     if (value >= vs.max_bound()) {
         return TRUE_LIT;
     }
-    auto &old = vs.get_or_add_literal(value);
-    // there was no literal yet
-    if (old == 0) {
-        old = truth == TruthValue::True ? TRUE_LIT : -TRUE_LIT;
-        auto ps = update_litmap_(vs, old, value);
-        factmap_.emplace_back(old, vs.var(), value, truth == TruthValue::True ? ps.second : ps.first);
+    // we keep an existing literal
+    if (auto lit = vs.get_literal(value); lit.has_value()) {
+        return *lit;
     }
-    // we keep the literal
-    return old;
+    return add_fact_(vs, value, truth == TruthValue::True);
+}
+
+auto Solver::add_fact_(VarState &vs, val_t value, bool truth) -> lit_t {
+    auto lit = truth ? TRUE_LIT : -TRUE_LIT;
+    auto [prev, succ] = update_litmap_(vs, lit, value);
+    vs.set_literal(value, lit);
+    factmap_.emplace_back(lit, vs.var(), value, truth ? succ : prev);
+    return lit;
 }
 
 void Solver::add_var_watch(var_t var, val_t i, AbstractConstraintState &cs) {
     assert(var < var_watches_.size());
     var_watches_[var].emplace_back(i, &cs);
-}
-
-void Solver::remove_var_watch(var_t var, val_t i, AbstractConstraintState &cs) {
-    assert(var < var_watches_.size());
-    auto &watches = var_watches_[var];
-    watches.erase(std::ranges::find(watches, std::pair(i, &cs)));
 }
 
 void Solver::mark_inactive(AbstractConstraintState &cs) {
@@ -544,20 +490,14 @@ auto Solver::add_constraint(AbstractConstraint &constraint) -> AbstractConstrain
 }
 
 void Solver::remove_constraint(AbstractConstraint &constraint) {
-    auto lit = constraint.literal();
-    auto it = c2cs_.find(&constraint);
-    auto &cs = *it->second;
-    cs.detach(*this);
+    remove_constraints_([&constraint](AbstractConstraintState &cs) -> bool { return &cs.constraint() == &constraint; });
+}
 
-    for (auto it = lit2cs_.find(lit), ie = lit2cs_.end(); it != ie && it->first == lit; ++it) {
-        if (it->second == &cs) {
-            lit2cs_.erase(it);
-            break;
-        }
-    }
-
-    level_().remove_constraint(*this, cs);
-    c2cs_.erase(it);
+template <class F> void Solver::remove_constraints_(F const &in_removed) {
+    level_().remove_constraints(*this, in_removed);
+    erase_if(lit2cs_, [&](auto const &lit_cs) -> bool { return in_removed(*lit_cs.second); });
+    // this destroys the constraint states
+    erase_if(c2cs_, [&](auto const &c_cs) -> bool { return in_removed(*c_cs.second); });
 }
 
 auto Solver::translate(InitClauseCreator &cc, Statistics &stats, Config const &conf, ConstraintVec &constraints)
@@ -598,18 +538,7 @@ auto Solver::translate(InitClauseCreator &cc, Statistics &stats, Config const &c
                                       &cs.constraint(), pred);
         };
 
-        level_().remove_constraints(*this, in_removed);
-
-        for (auto it = lit2cs_.begin(); it != lit2cs_.end();) {
-            if (in_removed(*it->second)) {
-                it = lit2cs_.erase(it);
-            } else {
-                ++it;
-            }
-        }
-        for (auto it = constraints.begin() + static_cast<ptrdiff_t>(jdx), ie = constraints.end(); it != ie; ++it) {
-            c2cs_.erase(it->get());
-        }
+        remove_constraints_(in_removed);
     }
 
     constraints.erase(constraints.begin() + static_cast<ptrdiff_t>(jdx), constraints.end());
@@ -966,7 +895,6 @@ void Solver::check_full(AbstractClauseCreator &cc, bool check_solution) {
             if (split(*it)) {
                 split_last_ = it - ib;
                 return true;
-                ;
             }
             return false;
         };
@@ -999,15 +927,13 @@ void Solver::update() {
     minimize_level_ = 0;
 
     // remove solve step local variables from litmap_
-    size_t offset = 0;
-    for (auto &olit : litmap_) {
-        if (auto var = static_cast<var_t>(std::abs(olit.map_lit(offset))); var != 0 && var > max_static_var_) {
+    for (auto &olit : litmap_ | std::views::drop(max_static_var_)) {
+        if (!olit.invalid()) {
             auto &vs = var_state(olit.var());
             vs.unset_literal(olit.value());
             update_litmap_(vs, 0, olit.value());
             olit.unset();
         }
-        ++offset;
     }
 }
 
@@ -1119,13 +1045,10 @@ auto Solver::add_simple(AbstractClauseCreator &cc, lit_t clit, val_t co, var_t v
             cc.add_watch(lit);
             cc.add_watch(-lit);
             litmap_add_(vs, value, lit);
+            vs.set_literal(value, lit);
         } else {
-            lit = truth == TruthValue::True ? TRUE_LIT : -TRUE_LIT;
-            ;
-            auto ps = update_litmap_(vs, lit, value);
-            factmap_.emplace_back(lit, vs.var(), value, truth == TruthValue::True ? ps.second : ps.first);
+            add_fact_(vs, value, truth == TruthValue::True);
         }
-        vs.set_literal(value, lit);
     }
     // otherwise we just update the existing order literal
     else {

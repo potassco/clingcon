@@ -72,12 +72,6 @@ template <bool tagged, typename T> class SumConstraintStateImpl final : public T
         }
     }
 
-    void detach(Solver &solver) override {
-        for (auto [co, var] : T::constraint_) {
-            solver.remove_var_watch(var, co, *this);
-        }
-    }
-
     void undo(val_t i, val_t diff) override {
         sum_t x = static_cast<sum_t>(i) * diff;
         if (x > 0) {
@@ -822,16 +816,6 @@ class DistinctConstraintState final : public AbstractConstraintState {
         }
     }
 
-    void detach(Solver &solver) override {
-        val_t idx = 0;
-        for (auto const &element : constraint_) {
-            for (auto [co, var] : element) {
-                solver.remove_var_watch(var, co > 0 ? idx + 1 : -idx - 1, *this);
-            }
-            ++idx;
-        }
-    }
-
     //! Translate small enough distinct constraints to weight constraints.
     [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc, ConstraintVec &added)
         -> std::pair<bool, bool> override {
@@ -1335,15 +1319,6 @@ class NonlinearConstraintState : public AbstractConstraintState {
         }
     }
 
-    //! Detach the constraint from a solver.
-    void detach(Solver &solver) override {
-        solver.remove_var_watch(constraint_.var_x(), 0, *this);
-        solver.remove_var_watch(constraint_.var_y(), 1, *this);
-        if (constraint_.has_co_c()) {
-            solver.remove_var_watch(constraint_.var_z(), 2, *this);
-        }
-    }
-
     //! Translate a constraint to simpler constraints.
     [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc, ConstraintVec &added)
         -> std::pair<bool, bool> override {
@@ -1802,12 +1777,6 @@ class DisjointConstraintState final : public AbstractConstraintState {
     void attach(Solver &solver) override {
         for (auto const &element : constraint_) {
             solver.add_var_watch(element.second, 1, *this);
-        }
-    }
-
-    void detach(Solver &solver) override {
-        for (auto const &element : constraint_) {
-            solver.remove_var_watch(element.second, 1, *this);
         }
     }
 

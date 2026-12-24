@@ -89,8 +89,6 @@ class AbstractConstraintState {
 
     //! Attach the constraint to a solver.
     virtual void attach(Solver &solver) = 0;
-    //! Detach the constraint from a solver.
-    virtual void detach(Solver &solver) = 0;
     //! Translate a constraint to simpler constraints.
     [[nodiscard]] virtual auto translate(Config const &config, Solver &solver, InitClauseCreator &cc,
                                          ConstraintVec &added) -> std::pair<bool, bool> = 0;
@@ -532,9 +530,6 @@ class Solver {
     //! state upon notification.
     void add_var_watch(var_t var, val_t i, AbstractConstraintState &cs);
 
-    //! Remove a previously added watch.
-    void remove_var_watch(var_t var, val_t i, AbstractConstraintState &cs);
-
     //! Mark a constraint state as inactive.
     void mark_inactive(AbstractConstraintState &cs);
 
@@ -708,6 +703,14 @@ class Solver {
     //! bound of a minimize constraint changed. In this case, check will just
     //! propagate the minimize constraint and return.
     [[nodiscard]] auto level_() -> Level &;
+
+    //! Fix the literal of a value without a literal on the top level.
+    //!
+    //! The resulting bound is integrated by the next call to Solver::check.
+    auto add_fact_(VarState &vs, val_t value, bool truth) -> lit_t;
+
+    //! Remove all constraint states satisfying the given predicate.
+    template <class F> void remove_constraints_(F const &in_removed);
 
     //! Helper to access the litmap_ always returning a (possibly invalid) entry.
     auto litmap_at_(lit_t lit) -> LitmapEntry &;
