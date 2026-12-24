@@ -158,6 +158,40 @@ template <class T> void Destroy::operator()(T *x) const {
     x->destroy();
 }
 
+//! A lower or upper bound of a variable together with its values on lower
+//! levels.
+class Bound {
+  public:
+    explicit Bound(val_t value) : value_{value} {}
+
+    //! Get the current value.
+    [[nodiscard]] auto value() const -> val_t { return value_; }
+    //! Get the value on the top level.
+    [[nodiscard]] auto top() const -> val_t { return stack_.empty() ? value_ : stack_.front().second; }
+    //! Set a new value.
+    void update(val_t value) { value_ = value; }
+    //! Store the value to restore it when backtracking from the given level.
+    //!
+    //! Returns false if there already is a value for the level.
+    auto push(level_t level) -> bool {
+        if (!stack_.empty() && stack_.back().first == level) {
+            return false;
+        }
+        stack_.emplace_back(level, value_);
+        return true;
+    }
+    //! Restore the last stored value.
+    void pop() {
+        assert(!stack_.empty());
+        value_ = stack_.back().second;
+        stack_.pop_back();
+    }
+
+  private:
+    val_t value_;                                  //!< the current value
+    std::vector<std::pair<level_t, val_t>> stack_; //!< values to restore for each level
+};
+
 // NOLINTBEGIN(performance-unnecessary-value-param)
 
 //! Class to facilitate handling order literals associated with an integer
@@ -171,10 +205,29 @@ class VarState {
     using ReverseIteratorMap = OrderMap::const_reverse_iterator; //!< Reverse iterator over order literals in map.
     using IteratorVec = OrderVec::const_iterator;                //!< Iterator over order literals in vector.
     using ReverseIteratorVec = OrderVec::const_reverse_iterator; //!< Reverse iterator over order literals in vector.
-    using BoundStack = std::vector<std::pair<level_t, val_t>>;   //!< Container for stacks of lower/upper bounds.
-    template <typename F, typename It>
-    using RetType =
-        std::invoke_result_t<F, It, It, std::function<lit_t(It)>, std::function<val_t(It)>, std::function<void(It)>>;
+
+    //! Call a function traversing the given range of the vector.
+    //!
+    //! The function receives the range and functions to get the literal and value
+    //! of an iterator and to increment it.
+    template <typename F, typename It> auto call_vec_(F &&f, It ib, It ie) const {
+        for (; ib != ie && *ib == 0; ++ib) {
+        };
+        return std::invoke(
+            std::forward<F>(f), ib, ie, [](auto it) -> auto { return *it; },
+            [&](auto it) -> auto { return get_val_(it); },
+            [ie](auto &it) -> auto {
+                for (++it; it != ie && *it == 0; ++it) {
+                };
+            });
+    }
+
+    //! Call a function traversing the given range of the map.
+    template <typename F, typename It> auto call_map_(F &&f, It ib, It ie) const {
+        return std::invoke(
+            std::forward<F>(f), ib, ie, [](auto it) -> auto { return it->second; },
+            [](auto it) -> auto { return it->first; }, [](auto &it) -> auto { ++it; });
+    }
 
   public:
     using OrderLiteral = std::pair<lit_t, val_t>;
@@ -184,64 +237,23 @@ class VarState {
     //!
     //! Initially, the state has the given bounds and is associated with no
     //! literals.
-    VarState(var_t var, val_t lower_bound, val_t upper_bound)
-        : var_{var}, lower_bound_{lower_bound}, upper_bound_{upper_bound} {}
+    VarState(var_t var, val_t lower_bound, val_t upper_bound) : var_{var}, lower_{lower_bound}, upper_{upper_bound} {}
 
-    //! @name Functions for Lower Bounds
+    //! @name Functions for Bounds
     //! @{
 
     //! Get current lower bound.
-    [[nodiscard]] auto lower_bound() const -> val_t { return lower_bound_; }
-    //! Set new lower bound.
-    void lower_bound(val_t lower_bound) {
-        assert(lower_bound >= lower_bound_);
-        lower_bound_ = lower_bound;
-    }
-    //! Push the current lower bound on the stack.
-    void push_lower(level_t level) { lower_bound_stack_.emplace_back(level, lower_bound_); }
-    //! Check if the given level has already been pushed on the stack.
-    [[nodiscard]] auto pushed_lower(level_t level) const -> bool {
-        return !lower_bound_stack_.empty() && lower_bound_stack_.back().first == level;
-    }
-    //! Pop and restore last lower bound from the stack.
-    void pop_lower() {
-        assert(!lower_bound_stack_.empty());
-        lower_bound_ = lower_bound_stack_.back().second;
-        lower_bound_stack_.pop_back();
-    }
-    //! Get the smallest possible value the variable can take.
-    [[nodiscard]] auto min_bound() const -> val_t {
-        return lower_bound_stack_.empty() ? lower_bound_ : lower_bound_stack_.front().second;
-    }
-
-    //! @}
-
-    //! @name Functions for Upper Bounds
-    //! @{
-
+    [[nodiscard]] auto lower_bound() const -> val_t { return lower_.value(); }
     //! Get current upper bound.
-    [[nodiscard]] auto upper_bound() const -> val_t { return upper_bound_; }
-    //! Set new upper bound.
-    void upper_bound(val_t upper_bound) {
-        assert(upper_bound <= upper_bound_);
-        upper_bound_ = upper_bound;
-    }
-    //! Push the current upper bound on the stack.
-    void push_upper(level_t level) { upper_bound_stack_.emplace_back(level, upper_bound_); }
-    //! Check if the given level has already been pushed on the stack.
-    [[nodiscard]] auto pushed_upper(level_t level) const -> bool {
-        return !upper_bound_stack_.empty() && upper_bound_stack_.back().first == level;
-    }
-    //! Pop and restore last upper bound from the stack.
-    void pop_upper() {
-        assert(!upper_bound_stack_.empty());
-        upper_bound_ = upper_bound_stack_.back().second;
-        upper_bound_stack_.pop_back();
-    }
+    [[nodiscard]] auto upper_bound() const -> val_t { return upper_.value(); }
+    //! Get the smallest possible value the variable can take.
+    [[nodiscard]] auto min_bound() const -> val_t { return lower_.top(); }
     //! Get the largest possible value the variable can take.
-    [[nodiscard]] auto max_bound() const -> val_t {
-        return upper_bound_stack_.empty() ? upper_bound_ : upper_bound_stack_.front().second;
-    }
+    [[nodiscard]] auto max_bound() const -> val_t { return upper_.top(); }
+    //! Access the lower bound to change it.
+    [[nodiscard]] auto lower() -> Bound & { return lower_; }
+    //! Access the upper bound to change it.
+    [[nodiscard]] auto upper() -> Bound & { return upper_; }
 
     //! @}
 
@@ -253,7 +265,7 @@ class VarState {
 
     //! Determine if the variable is assigned, i.e., the current lower bound
     //! equals the current upper bound.
-    [[nodiscard]] auto is_assigned() const -> bool { return lower_bound_ == upper_bound_; }
+    [[nodiscard]] auto is_assigned() const -> bool { return lower_bound() == upper_bound(); }
 
     [[nodiscard]] auto size() const -> val_t { return max_bound() - min_bound(); }
 
@@ -309,7 +321,7 @@ class VarState {
     }
 
     //! Traverse literals preceding value.
-    template <typename F> [[nodiscard]] auto with_lt(val_t value, F &&f) const -> RetType<F, ReverseIteratorVec> {
+    template <typename F> [[nodiscard]] auto with_lt(val_t value, F &&f) const {
         if (auto const *map = map_(); map != nullptr) {
             return call_map_(std::forward<F>(f), ReverseIteratorMap{map->lower_bound(value)}, map->rend());
         }
@@ -318,7 +330,7 @@ class VarState {
         return call_vec_(std::forward<F>(f), ReverseIteratorVec{vec.begin() + offset}, vec.rend());
     }
     //! Traverse literals preceding and including value.
-    template <typename F> [[nodiscard]] auto with_le(val_t value, F &&f) const -> RetType<F, ReverseIteratorVec> {
+    template <typename F> [[nodiscard]] auto with_le(val_t value, F &&f) const {
         if (auto const *map = map_(); map != nullptr) {
             return call_map_(std::forward<F>(f), ReverseIteratorMap{map->upper_bound(value)}, map->rend());
         }
@@ -327,7 +339,7 @@ class VarState {
         return call_vec_(std::forward<F>(f), ReverseIteratorVec{vec.begin() + offset}, vec.rend());
     }
     //! Traverse literals succeeding value.
-    template <typename F> [[nodiscard]] auto with_gt(val_t value, F &&f) const -> RetType<F, IteratorVec> {
+    template <typename F> [[nodiscard]] auto with_gt(val_t value, F &&f) const {
         if (auto const *map = map_(); map != nullptr) {
             return call_map_(std::forward<F>(f), map->upper_bound(value), map->end());
         }
@@ -336,7 +348,7 @@ class VarState {
         return call_vec_(std::forward<F>(f), vec.begin() + offset, vec.end());
     }
     //! Traverse literals succeeding and including value.
-    template <typename F> [[nodiscard]] auto with_ge(val_t value, F &&f) const -> RetType<F, IteratorVec> {
+    template <typename F> [[nodiscard]] auto with_ge(val_t value, F &&f) const {
         if (auto const *map = map_(); map != nullptr) {
             return call_map_(std::forward<F>(f), map->lower_bound(value), map->end());
         }
@@ -423,30 +435,10 @@ class VarState {
         return static_cast<val_t>(vec_().rend() - it + offset_) - 1;
     }
 
-    template <typename F, typename It> auto call_vec_(F &&f, It ib, It ie) const {
-        for (; ib != ie && *ib == 0; ++ib) {
-        };
-        return std::invoke(
-            std::forward<F>(f), ib, ie, [](auto it) -> auto { return *it; },
-            [&](auto it) -> auto { return get_val_(it); },
-            [ie](auto &it) -> auto {
-                for (++it; it != ie && *it == 0; ++it) {
-                };
-            });
-    }
-
-    template <typename F, typename It> auto call_map_(F &&f, It ib, It ie) const {
-        return std::invoke(
-            std::forward<F>(f), ib, ie, [](auto it) -> auto { return it->second; },
-            [](auto it) -> auto { return it->first; }, [](auto &it) -> auto { ++it; });
-    }
-
     var_t var_;                             //!< variable associated with the state
-    val_t lower_bound_;                     //!< current lower bound of the variable
-    val_t upper_bound_;                     //!< current upper bound of the variable
     val_t offset_{0};                       //!< value of the first literal in the vector
-    BoundStack lower_bound_stack_;          //!< lower bounds of lower levels
-    BoundStack upper_bound_stack_;          //!< upper bounds of lower levels
+    Bound lower_;                           //!< lower bound of the variable
+    Bound upper_;                           //!< upper bound of the variable
     std::variant<OrderMap, OrderVec> lits_; //!< map from values to literals
 };
 
@@ -455,6 +447,13 @@ class VarState {
 class Solver {
     class Level;
     class LitmapEntry;
+
+    //! Changes to either the lower or upper bounds of variables.
+    struct BoundChanges {
+        std::vector<val_t> diff;    //!< changes since the last check call for each variable
+        std::vector<var_t> changed; //!< variables that changed since the last check call
+        std::vector<var_t> undo;    //!< variables whose bound has to be restored when backtracking
+    };
 
   public:
     Solver(SolverConfig const &config, SolverStatistics &stats);
@@ -667,19 +666,18 @@ class Solver {
     //! See Solver::propagate.
     [[nodiscard]] auto propagate_(AbstractClauseCreator &cc, lit_t lit) -> bool;
 
-    //! Propagates the preceding or succeeding order literals of lit until a
-    //! true literal is found or the end is reached.
-    template <int sign, class It, class L, class I>
-    [[nodiscard]] auto propagate_variables_(AbstractClauseCreator &cc, lit_t reason_lit, It begin, It end,
-                                            L const &get_lit, I const &inc) -> bool;
-
-    //! Update and propagate the given variable due to a lower bound change.
-    [[nodiscard]] auto update_lower_(Level &lvl, AbstractClauseCreator &cc, var_t var, lit_t lit, val_t value,
-                                     lit_t prev_lit) -> bool;
-
-    //! Update and propagate the given variable due to an upper bound change.
-    [[nodiscard]] auto update_upper_(Level &lvl, AbstractClauseCreator &cc, var_t var, lit_t lit, val_t value,
-                                     lit_t succ_lit) -> bool;
+    //! Update and propagate a bound of the given variable due to an order
+    //! literal that became true or false.
+    //!
+    //! The template parameter indicates that the order literal `var<=value` is
+    //! false. In this case, the lower bound changes and otherwise the upper
+    //! bound. Literal `lit` is the reason for the change and `next_lit` the
+    //! preceding or succeeding order literal, respectively. Further order
+    //! literals are propagated until one that already has the right value is
+    //! found.
+    template <bool negated>
+    [[nodiscard]] auto update_bound_(Level &lvl, AbstractClauseCreator &cc, var_t var, lit_t lit, val_t value,
+                                     lit_t next_lit) -> bool;
 
     //! If the given literal is an order literal, this function updates the lower
     //! or upper bound of the corresponding variables. Furthermore, the preceding
@@ -744,22 +742,14 @@ class Solver {
     //! Watches mapping variables to a constraint state and a constraint
     //! specific integer value.
     std::vector<std::vector<std::pair<val_t, AbstractConstraintState *>>> var_watches_;
-    //! Upper bound changes to variables since last check call.
-    std::vector<val_t> udiff_;
-    //! Set of variables whose upper bounds changed since the last check call.
-    std::vector<var_t> in_udiff_;
-    //! Lower bound changes to variables since last check call.
-    std::vector<val_t> ldiff_;
-    //! Set of variables whose lower bounds changed since the last check call.
-    std::vector<var_t> in_ldiff_;
+    //! Changes to the lower bounds of variables.
+    BoundChanges lower_changes_;
+    //! Changes to the upper bounds of variables.
+    BoundChanges upper_changes_;
     //! Set of constraint states to propagate.
     std::vector<AbstractConstraintState *> todo_;
     //! Map from literals to corresponding constraint states.
     std::unordered_multimap<lit_t, AbstractConstraintState *> lit2cs_;
-    //! Set of Clingcon::VarState objects with a modified lower bound.
-    std::vector<var_t> undo_lower_;
-    //! Set of Clingcon::VarState objects that a modified upper bound.
-    std::vector<var_t> undo_upper_;
     //! List of constraint states that can become inactive on the next level.
     std::vector<AbstractConstraintState *> inactive_;
     //! List of variable/coefficient/constraint triples that have been removed

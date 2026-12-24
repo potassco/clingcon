@@ -74,6 +74,21 @@ template <bool is_negated> class View {
         }
     }
 
+    //! Traverse the literals for `view <= v` with `v > value`.
+    //!
+    //! See VarState::with_gt().
+    template <class F> auto with_gt(val_t value, F &&f) const {
+        if constexpr (negated) {
+            return vs_.with_lt(map_(value), [&](auto ib, auto ie, auto get_lit, auto get_val, auto inc) {
+                return std::invoke(
+                    std::forward<F>(f), ib, ie, [&](auto it) -> lit_t { return map_lit_(get_lit(it)); },
+                    [&](auto it) -> val_t { return map_(get_val(it)); }, inc);
+            });
+        } else {
+            return vs_.with_gt(value, std::forward<F>(f));
+        }
+    }
+
     //! Check if there is an order literal for `view <= value`.
     [[nodiscard]] auto has_literal(val_t value) const -> bool { return vs_.has_literal(map_(value)); }
 

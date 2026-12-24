@@ -106,8 +106,8 @@ TEST_CASE("view", "[view]") {
     VarState vs(0, -4, 7);
     vs.set_literal(-1, 5);
     vs.set_literal(2, 6);
-    vs.push_lower(1);
-    vs.lower_bound(-2);
+    REQUIRE(vs.lower().push(1));
+    vs.lower().update(-2);
 
     using Opt = VarState::OrderLiteralOpt;
     with_view(vs, 3, [](auto view, sum_t co) -> void {

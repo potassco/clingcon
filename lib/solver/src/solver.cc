@@ -23,6 +23,7 @@
 // }}}
 
 #include "clingcon/solver.hh"
+#include "clingcon/view.hh"
 
 #include <algorithm>
 #include <ranges>
@@ -36,40 +37,23 @@ namespace Clingcon {
 class Solver::Level {
   public:
     Level(Solver &solver, level_t level)
-        : level_{level}, undo_lower_offset_{solver.undo_lower_.size()}, undo_upper_offset_{solver.undo_upper_.size()},
-          inactive_offset_{solver.inactive_.size()}, removed_var_watches_offset_{solver.removed_var_watches_.size()} {}
+        : level_{level}, undo_lower_offset_{solver.lower_changes_.undo.size()},
+          undo_upper_offset_{solver.upper_changes_.undo.size()}, inactive_offset_{solver.inactive_.size()},
+          removed_var_watches_offset_{solver.removed_var_watches_.size()} {}
 
     [[nodiscard]] auto level() const -> level_t { return level_; }
 
-    //! Update the lower bound of a var state.
-    void update_lower(Solver &solver, VarState &vs, val_t value) const {
-        val_t diff = value + 1 - vs.lower_bound();
-        if (level_ > 0 && !vs.pushed_lower(level_)) {
-            vs.push_lower(level_);
-            solver.undo_lower_.emplace_back(vs.var());
+    //! Update the lower or upper bound of a variable.
+    void update_bound(var_t var, Bound &bound, BoundChanges &changes, val_t value) const {
+        if (level_ > 0 && bound.push(level_)) {
+            changes.undo.emplace_back(var);
         }
-        vs.lower_bound(value + 1);
-
-        if (solver.ldiff_[vs.var()] == 0) {
-            solver.in_ldiff_.emplace_back(vs.var());
+        auto &diff = changes.diff[var];
+        if (diff == 0) {
+            changes.changed.emplace_back(var);
         }
-        solver.ldiff_[vs.var()] += diff;
-    }
-
-    //! Update the upper bound of a var state.
-    void update_upper(Solver &solver, VarState &vs, val_t value) const {
-        val_t diff = value - vs.upper_bound();
-
-        if (level_ > 0 && !vs.pushed_upper(level_)) {
-            vs.push_upper(level_);
-            solver.undo_upper_.emplace_back(vs.var());
-        }
-        vs.upper_bound(value);
-
-        if (solver.udiff_[vs.var()] == 0) {
-            solver.in_udiff_.emplace_back(vs.var());
-        }
-        solver.udiff_[vs.var()] += diff;
+        diff += value - bound.value();
+        bound.update(value);
     }
 
     //! Inform the constraints watching the given variable about a change of one
@@ -117,43 +101,10 @@ class Solver::Level {
     //! This includes undoing changed bounds of variables clearing constraints
     //! that where not propagated on the current decision level.
     void undo(Solver &solver) const {
-        // undo lower bound changes
-        for (auto it = solver.undo_lower_.begin() + static_cast<ptrdiff_t>(undo_lower_offset_),
-                  ie = solver.undo_lower_.end();
-             it != ie; ++it) {
-            auto var = *it;
-            auto &vs = solver.var_state(var);
-            auto value = vs.lower_bound();
-            vs.pop_lower();
-            auto diff = value - vs.lower_bound() - solver.ldiff_[var];
-            if (diff != 0) {
-                for (auto &[co, cs] : solver.var_watches_[var]) {
-                    cs->undo(co, diff);
-                }
-            }
-            solver.ldiff_[var] = 0;
-        }
-        solver.undo_lower_.resize(undo_lower_offset_);
-        solver.in_ldiff_.clear();
-
-        // undo upper bound changes
-        for (auto it = solver.undo_upper_.begin() + static_cast<ptrdiff_t>(undo_upper_offset_),
-                  ie = solver.undo_upper_.end();
-             it != ie; ++it) {
-            auto var = *it;
-            auto &vs = solver.var_state(var);
-            auto value = vs.upper_bound();
-            vs.pop_upper();
-            auto diff = value - vs.upper_bound() - solver.udiff_[var];
-            if (diff != 0) {
-                for (auto &[co, cs] : solver.var_watches_[var]) {
-                    cs->undo(co, diff);
-                }
-            }
-            solver.udiff_[var] = 0;
-        }
-        solver.undo_upper_.resize(undo_upper_offset_);
-        solver.in_udiff_.clear();
+        undo_bounds_(solver, solver.lower_changes_, undo_lower_offset_,
+                     [](VarState &vs) -> Bound & { return vs.lower(); });
+        undo_bounds_(solver, solver.upper_changes_, undo_upper_offset_,
+                     [](VarState &vs) -> Bound & { return vs.upper(); });
 
         // mark constraints as active again
         for (auto it = solver.inactive_.begin() + static_cast<ptrdiff_t>(inactive_offset_), ie = solver.inactive_.end();
@@ -200,15 +151,13 @@ class Solver::Level {
         assert(solver.levels_.size() == 1 && master.levels_.size() == 1);
 
         // Note: There is nothing to undo on the top level.
-        assert(solver.undo_lower_.empty() && master.undo_lower_.empty());
-        assert(solver.undo_upper_.empty() && master.undo_upper_.empty());
+        assert(solver.lower_changes_.undo.empty() && master.lower_changes_.undo.empty());
+        assert(solver.upper_changes_.undo.empty() && master.upper_changes_.undo.empty());
         assert(solver.removed_var_watches_.empty() && master.removed_var_watches_.empty());
 
         // copy bound changes
-        solver.ldiff_ = master.ldiff_;
-        solver.in_ldiff_ = master.in_ldiff_;
-        solver.udiff_ = master.udiff_;
-        solver.in_udiff_ = master.in_udiff_;
+        solver.lower_changes_ = master.lower_changes_;
+        solver.upper_changes_ = master.upper_changes_;
 
         // copy inactive
         solver.inactive_.clear();
@@ -234,6 +183,27 @@ class Solver::Level {
     }
 
   private:
+    //! Restore the lower or upper bounds of variables and undo changes to the
+    //! states of constraints.
+    template <class F>
+    static void undo_bounds_(Solver &solver, BoundChanges &changes, size_t offset, F const &get_bound) {
+        for (auto var : changes.undo | std::views::drop(offset)) {
+            auto &bound = get_bound(solver.var_state(var));
+            auto value = bound.value();
+            bound.pop();
+            // Note: Constraints have not yet been informed about pending changes.
+            auto diff = value - bound.value() - changes.diff[var];
+            if (diff != 0) {
+                for (auto &[co, cs] : solver.var_watches_[var]) {
+                    cs->undo(co, diff);
+                }
+            }
+            changes.diff[var] = 0;
+        }
+        changes.undo.resize(offset);
+        changes.changed.clear();
+    }
+
     //! The associated decision level.
     level_t level_;
     size_t undo_lower_offset_;
@@ -317,8 +287,8 @@ void Solver::shrink_to_fit() {
         watches.shrink_to_fit();
     }
     var_watches_.shrink_to_fit();
-    udiff_.shrink_to_fit();
-    ldiff_.shrink_to_fit();
+    lower_changes_.diff.shrink_to_fit();
+    upper_changes_.diff.shrink_to_fit();
     lit2cs_.rehash(0);
 }
 
@@ -352,8 +322,8 @@ auto Solver::add_variable(val_t min_int, val_t max_int) -> var_t {
     var_t idx = var2vs_.size();
     var2vs_.emplace_back(idx, min_int, max_int);
     var_watches_.emplace_back();
-    ldiff_.emplace_back(0);
-    udiff_.emplace_back(0);
+    lower_changes_.diff.emplace_back(0);
+    upper_changes_.diff.emplace_back(0);
     return idx;
 }
 
@@ -631,74 +601,49 @@ auto Solver::propagate_(AbstractClauseCreator &cc, lit_t lit) -> bool {
     return update_domain_(cc, lit);
 }
 
-template <int sign, class It, class L, class I>
-auto Solver::propagate_variables_(AbstractClauseCreator &cc, lit_t reason_lit, It begin, It end, L const &get_lit,
-                                  I const &inc) -> bool {
-    auto ass = cc.assignment();
-
-    for (; begin != end; inc(begin)) {
-        auto lit = sign * get_lit(begin);
-        if (ass.is_true(lit)) {
-            break;
-        }
-        if (!cc.add_clause(std::to_array({-reason_lit, lit}),
-                           reason_lit != TRUE_LIT ? Clingo::ClauseFlags::none : Clingo::ClauseFlags::lock)) {
-            return false;
-        }
-        // Note: Literal reason_lit is already guaranteed to be a fact on level 0.
-        if (config_.propagate_chain() && ass.decision_level() > 0) {
-            reason_lit = lit;
-        }
-    }
-
-    return true;
-}
-
-auto Solver::update_upper_(Level &lvl, AbstractClauseCreator &cc, var_t var, lit_t lit, val_t value, lit_t succ_lit)
+template <bool negated>
+auto Solver::update_bound_(Level &lvl, AbstractClauseCreator &cc, var_t var, lit_t lit, val_t value, lit_t next_lit)
     -> bool {
     auto ass = cc.assignment();
     auto &vs = var_state(var);
+    // Note: In terms of the view, literal lit implies view <= bound.
+    auto view = View<negated>{vs};
+    auto bound = negated ? -value - 1 : value;
     // Note: This keeps the state consistent.
-    if (value < vs.lower_bound()) {
-        static_cast<void>(cc.add_clause(std::to_array({get_literal(cc, vs, vs.lower_bound() - 1), -lit})) &&
+    if (bound < view.lower()) {
+        static_cast<void>(cc.add_clause(std::to_array({view.get_literal(*this, cc, view.lower() - 1), -lit})) &&
                           cc.propagate());
         return false;
     }
-    if (vs.upper_bound() > value) {
-        lvl.update_upper(*this, vs, value);
+    if (bound < view.upper()) {
+        if constexpr (negated) {
+            lvl.update_bound(var, vs.lower(), lower_changes_, value + 1);
+        } else {
+            lvl.update_bound(var, vs.upper(), upper_changes_, value);
+        }
     }
     assert(vs.lower_bound() <= vs.upper_bound());
-    return ass.is_true(succ_lit) ||
-           vs.with_gt(value,
-                      [&](auto it, auto ie, auto &&get_lit, [[maybe_unused]] auto const &get_val, auto &&inc) -> auto {
-                          return propagate_variables_<1>(cc, lit, it, ie, std::forward<decltype(get_lit)>(get_lit),
-                                                         std::forward<decltype(inc)>(inc));
-                      });
-}
-
-auto Solver::update_lower_(Level &lvl, AbstractClauseCreator &cc, var_t var, lit_t lit, val_t value, lit_t prev_lit)
-    -> bool {
-    auto ass = cc.assignment();
-    auto &vs = var_state(var);
-    // Note: This keeps the state consistent.
-    if (vs.upper_bound() < value + 1) {
-        static_cast<void>(cc.add_clause(std::to_array({-get_literal(cc, vs, vs.upper_bound()), -lit})) &&
-                          cc.propagate());
-        return false;
+    if (ass.is_true(negated ? -next_lit : next_lit)) {
+        return true;
     }
-    if (vs.lower_bound() < value + 1) {
-        lvl.update_lower(*this, vs, value);
-    }
-    assert(vs.lower_bound() <= vs.upper_bound());
-    return ass.is_true(-prev_lit) ||
-           vs.with_lt(value,
-                      // NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward)
-                      [&]<class It>(It &&it, It &&ie, auto &&get_lit, [[maybe_unused]] auto const &get_val,
-                                    auto &&inc) -> auto {
-                          return propagate_variables_<-1>(cc, lit, std::forward<It>(it), std::forward<It>(ie),
-                                                          std::forward<decltype(get_lit)>(get_lit),
-                                                          std::forward<decltype(inc)>(inc));
-                      });
+    return view.with_gt(bound, [&](auto it, auto ie, auto get_lit, [[maybe_unused]] auto get_val, auto inc) -> bool {
+        auto reason_lit = lit;
+        for (; it != ie; inc(it)) {
+            auto succ_lit = get_lit(it);
+            if (ass.is_true(succ_lit)) {
+                break;
+            }
+            if (!cc.add_clause(std::to_array({-reason_lit, succ_lit}),
+                               reason_lit != TRUE_LIT ? Clingo::ClauseFlags::none : Clingo::ClauseFlags::lock)) {
+                return false;
+            }
+            // Note: Literal reason_lit is already guaranteed to be a fact on level 0.
+            if (config_.propagate_chain() && ass.decision_level() > 0) {
+                reason_lit = succ_lit;
+            }
+        }
+        return true;
+    });
 }
 
 auto Solver::update_domain_(AbstractClauseCreator &cc, lit_t lit) -> bool {
@@ -727,8 +672,7 @@ auto Solver::update_domain_(AbstractClauseCreator &cc, lit_t lit) -> bool {
         lit = TRUE_LIT;
     }
 
-    // Note: Neither factmap_ nor litmap_ will be modified by update_lower_ /
-    // update_upper_.
+    // Note: Neither factmap_ nor litmap_ will be modified by update_bound_.
 
     // Fact propagation. (Could also be put in the litmap...)
     if (lit == TRUE_LIT) {
@@ -736,14 +680,14 @@ auto Solver::update_domain_(AbstractClauseCreator &cc, lit_t lit) -> bool {
         for (auto [fact_lit, var, value, prec_lit] : factmap_) {
             auto &vs = var_state(var);
             if (fact_lit == TRUE_LIT) {
-                if (!update_upper_(lvl, cc, var, TRUE_LIT, value, prec_lit)) {
+                if (!update_bound_<false>(lvl, cc, var, TRUE_LIT, value, prec_lit)) {
                     return false;
                 }
                 assert(vs.get_literal(value) == TRUE_LIT);
                 update_litmap_(vs, 0, value);
                 vs.unset_literal(value);
             } else {
-                if (!update_lower_(lvl, cc, var, TRUE_LIT, value, prec_lit)) {
+                if (!update_bound_<true>(lvl, cc, var, TRUE_LIT, value, prec_lit)) {
                     return false;
                 }
                 assert(vs.get_literal(value) == -TRUE_LIT);
@@ -756,11 +700,11 @@ auto Solver::update_domain_(AbstractClauseCreator &cc, lit_t lit) -> bool {
     }
 
     if (auto const &olit = litmap_at_(lit);
-        olit.valid(lit) && !update_upper_(lvl, cc, olit.var(), lit, olit.value(), olit.succ())) {
+        olit.valid(lit) && !update_bound_<false>(lvl, cc, olit.var(), lit, olit.value(), olit.succ())) {
         return false;
     }
     if (auto const &olit = litmap_at_(-lit);
-        olit.valid(-lit) && !update_lower_(lvl, cc, olit.var(), lit, olit.value(), olit.prev())) {
+        olit.valid(-lit) && !update_bound_<true>(lvl, cc, olit.var(), lit, olit.value(), olit.prev())) {
         return false; // NOLINT
     }
 
@@ -796,16 +740,13 @@ auto Solver::check(AbstractClauseCreator &cc, bool check_state) -> bool {
         }
 
         // update the bounds of the constraints and enqueue affected ones
-        for (auto var : in_udiff_) {
-            lvl.update_constraints_(*this, var, udiff_[var]);
-            udiff_[var] = 0;
+        for (auto *changes : {&upper_changes_, &lower_changes_}) {
+            for (auto var : changes->changed) {
+                lvl.update_constraints_(*this, var, changes->diff[var]);
+                changes->diff[var] = 0;
+            }
+            changes->changed.clear();
         }
-        in_udiff_.clear();
-        for (auto var : in_ldiff_) {
-            lvl.update_constraints_(*this, var, ldiff_[var]);
-            ldiff_[var] = 0;
-        }
-        in_ldiff_.clear();
 
         // propagate affected constraints
         bool ret{true};
