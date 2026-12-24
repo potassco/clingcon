@@ -6,6 +6,8 @@
 - count each element of a theory atom and each of its ground instances (multiset semantics)
 - add support for Python scripts to the `clingcon` application (replaces option `--enable-python`)
 - add support for incremental solving and `main` functions in scripts
+- fix constants in objectives and distinct constraints when solving multiple times
+- fix distinct constraints with elements that have equal fixed values
 
 ## clingcon 5.2.1
 
