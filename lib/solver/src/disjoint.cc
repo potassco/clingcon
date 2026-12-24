@@ -40,10 +40,9 @@ class DisjointConstraintState final : public AbstractConstraintState {
         size_t var;
         val_t left;
         val_t right;
-        val_t last_left;
-        val_t last_right;
         val_t weight;
-        sum_t u; //!< earliest end of all intervals starting at or after this one
+        bool changed; //!< whether a bound changed since the last propagation
+        sum_t u;      //!< earliest end of all intervals starting at or after this one
     };
 
     //! Propagates the lower bounds of (negated) elements.
@@ -57,19 +56,6 @@ class DisjointConstraintState final : public AbstractConstraintState {
         [[nodiscard]] static auto lower(Interval const &i) -> val_t { return negated ? -i.right : i.left; }
 
         [[nodiscard]] static auto upper(Interval const &i) -> val_t { return negated ? -i.left : i.right; }
-
-        //! Set the last lower bound to the given propagated bound.
-        static void set_last_lower(Interval &i, val_t b) {
-            if constexpr (negated) {
-                i.last_right = -b;
-            } else {
-                i.last_left = b;
-            }
-        }
-
-        [[nodiscard]] static auto changed(Interval const &x) -> bool {
-            return x.left != x.last_left || x.right != x.last_right;
-        }
 
         //! Propagate the new lower bound b of an interval.
         [[nodiscard]] auto update_bound(std::vector<lit_t> &reason, Interval &i, val_t b) -> bool {
@@ -87,7 +73,6 @@ class DisjointConstraintState final : public AbstractConstraintState {
             // sure to avoid the above-mentioned cases.
             auto bound = negated ? b + i.weight - 1 : b;
             reason.emplace_back(-view.get_literal(solver, cc, std::min(bound - 1, view.upper())));
-            set_last_lower(i, b);
             return cc.add_clause(reason);
         }
 
@@ -139,9 +124,6 @@ class DisjointConstraintState final : public AbstractConstraintState {
         [[nodiscard]] auto insert(It i) -> bool {
             auto k = end;
 
-            i->last_left = i->left;
-            i->last_right = i->right;
-
             i->u = lower(*i) + i->weight - 1;
 
             for (auto j = begin; j != i; ++j) {
@@ -185,10 +167,10 @@ class DisjointConstraintState final : public AbstractConstraintState {
             for (auto it = std::make_reverse_iterator(end), ie = std::make_reverse_iterator(begin); it != ie;) {
                 val_t min = lower(*it);
                 auto je = it.base();
-                bool has_change = force_update || changed(*it);
+                bool has_change = force_update || it->changed;
                 for (++it; it != ie && upper(*it) >= min; ++it) {
                     min = std::min(lower(*it), min);
-                    has_change = has_change || changed(*it);
+                    has_change = has_change || it->changed;
                 }
                 if (has_change && !Algorithm{solver, cc, it.base(), je, clit}.propagate()) {
                     return false;
@@ -208,7 +190,7 @@ class DisjointConstraintState final : public AbstractConstraintState {
     explicit DisjointConstraintState(DisjointConstraint &constraint) : constraint_{constraint} {
         intervals_.reserve(constraint.size());
         for (auto const &[val, var] : constraint_) {
-            intervals_.emplace_back(Interval{var, 0, 0, 0, 0, val, 0});
+            intervals_.emplace_back(Interval{var, 0, 0, val, true, 0});
         }
     }
 
@@ -238,8 +220,11 @@ class DisjointConstraintState final : public AbstractConstraintState {
 
         for (auto &x : intervals_) {
             auto &vs = solver.var_state(x.var);
-            x.left = vs.lower_bound();
-            x.right = vs.upper_bound() + x.weight - 1;
+            auto left = vs.lower_bound();
+            auto right = vs.upper_bound() + x.weight - 1;
+            x.changed = x.left != left || x.right != right;
+            x.left = left;
+            x.right = right;
         }
 
         return Algorithm<false>::run(solver, cc, constraint_.literal(), force_update, intervals_.begin(),

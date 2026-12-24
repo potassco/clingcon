@@ -467,6 +467,12 @@ TEST_CASE_METHOD(Fixture, "propagation strength", "[solving]") {
                     0);
         }
     }
+    SECTION("disjoint") {
+        // the upper bound of x has to be propagated after y has been assigned,
+        // which is only possible after b has been propagated
+        REQUIRE(choices("&dom{1..1}=a. &dom{1..2}=b. &dom{4..5}=x. &dom{0..5}=y. &sum{ y; -1*b } >= 3. "
+                        "&disjoint{ a@1; b@1; x@1; y@1 }.") == 0);
+    }
 }
 
 TEST_CASE_METHOD(Fixture, "large values", "[solving]") {
