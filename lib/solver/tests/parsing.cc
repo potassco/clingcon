@@ -298,6 +298,8 @@ TEST_CASE_METHOD(Fixture, "parsing transform") {
 
 TEST_CASE_METHOD(Fixture, "parsing sum head") {
     REQUIRE(parse("&sum { 7; 2**3 } >= 0.") == "2 -> 0 <= 15.");
+    // rounding is the same as in clingo
+    REQUIRE(parse("&sum { ((-7)/2)*x + ((-7)\\5)*y } <= 0**2.") == "2 -> -4*x + 3*y <= 0.");
     REQUIRE(parse("&sum { x; y; z } = 0.") == "2 -> 1*x + 1*y + 1*z <= 0."
                                               "2 -> -1*x + -1*y + -1*z <= 0.");
     REQUIRE(parse("&sum { x; y; z } != 0.") == "{ 3, 4, -2 }."

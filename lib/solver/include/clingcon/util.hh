@@ -444,6 +444,8 @@ template <typename Int> auto safe_mul(Int a, Int b) -> Int {
 }
 
 //! Safely divide a and b throwing an exception in case of overflow/underflow.
+//!
+//! Like in clingo, the result is rounded down.
 template <typename Int> auto safe_div(Int a, Int b) -> Int {
     if (a == std::numeric_limits<Int>::min() && b == -1) {
         throw std::overflow_error("integer overflow");
@@ -454,11 +456,13 @@ template <typename Int> auto safe_div(Int a, Int b) -> Int {
         }
         throw std::overflow_error("integer overflow");
     }
-    return a / b;
+    return floordiv(a, b);
 }
 
 //! Safely calculate the modulo of a and b throwing an exception in case of
 //! overflow/underflow.
+//!
+//! Like in clingo, the result has the same sign as b.
 template <typename Int> auto safe_mod(Int a, Int b) -> Int {
     if (a == std::numeric_limits<Int>::min() && b == -1) {
         throw std::overflow_error("integer overflow");
@@ -469,7 +473,28 @@ template <typename Int> auto safe_mod(Int a, Int b) -> Int {
         }
         throw std::overflow_error("integer overflow");
     }
-    return a % b;
+    auto r = a % b;
+    return r != 0 && (r < 0) != (b < 0) ? r + b : r;
+}
+
+//! Safely raise a to the power of b throwing an exception in case of
+//! overflow/underflow or if the exponent is negative.
+template <typename Int> auto safe_pow(Int a, Int b) -> Int {
+    if (b < 0) {
+        throw std::runtime_error("negative exponent");
+    }
+    Int res = 1;
+    while (true) {
+        if (b % 2 != 0) {
+            res = safe_mul(res, a);
+        }
+        b /= 2;
+        if (b == 0) {
+            return res;
+        }
+        // Note: this can only fail if the result does not fit either
+        a = safe_mul(a, a);
+    }
 }
 
 //! Safely invert a throwing an exception in case of an underflow.

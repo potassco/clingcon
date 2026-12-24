@@ -29,7 +29,6 @@
 #include <algorithm>
 #include <clingo/ast.hh>
 #include <clingo/core.hh>
-#include <cmath>
 #include <numeric>
 #include <set>
 #include <span>
@@ -554,20 +553,6 @@ template <class F>
     return Clingo::Number(f(ea.number(), eb.number()));
 }
 
-auto safe_pow(val_t a, val_t b) -> val_t {
-    if (a == 0) {
-        throw std::overflow_error("integer overflow");
-    }
-    auto ret = std::pow(static_cast<double>(a), b);
-    if (ret > std::numeric_limits<val_t>::max()) {
-        throw std::overflow_error("integer overflow");
-    }
-    if (ret < std::numeric_limits<val_t>::min()) {
-        throw std::underflow_error("integer underflow");
-    }
-    return static_cast<val_t>(ret);
-}
-
 inline auto unquote(std::string_view str) -> std::string {
     std::string res;
     bool slash = false;
@@ -633,7 +618,7 @@ auto evaluate(Clingo::Library const &lib, Clingo::TheoryTerm const &term) -> Cli
         return evaluate(lib, term.arguments().front(), term.arguments().back(), safe_mod<val_t>);
     }
     if (match(term, "**", 2)) {
-        return evaluate(lib, term.arguments().front(), term.arguments().back(), safe_pow);
+        return evaluate(lib, term.arguments().front(), term.arguments().back(), safe_pow<val_t>);
     }
 
     if (match(term, "-", 1)) {
