@@ -123,14 +123,17 @@ class DisjointConstraintState final : public AbstractConstraintState {
         //!
         //! For each interval j up to i, the intervals up to i starting at or
         //! after j have to be placed in the window [lower(j), upper(i)] and end at
-        //! j->u or later. If an interval k after i starting at or after j does not
-        //! fit into the window, too, it has to be placed after all of them. The
-        //! interval j with the largest value j->u gives both the strongest
-        //! condition and the strongest bound.
+        //! j->u or later. If an interval k after i or a loose interval k starting
+        //! at or after j does not fit into the window, too, it has to be placed
+        //! after all of them. The interval j with the largest value j->u gives
+        //! both the strongest condition and the strongest bound.
         [[nodiscard]] auto propagate(It i) -> bool {
             if (order.empty()) {
                 for (auto i = begin; i != end; ++i) {
                     order.emplace_back(i);
+                }
+                for (auto k = loose_begin; k != loose_end; ++k) {
+                    order.emplace_back(k);
                 }
                 std::ranges::sort(
                     order, [](auto a, auto b) -> auto { return std::pair{lower(*a), a} < std::pair{lower(*b), b}; });
@@ -191,6 +194,9 @@ class DisjointConstraintState final : public AbstractConstraintState {
 
         [[nodiscard]] auto propagate() -> bool {
             val_t next = 0;
+            for (auto k = loose_begin; k != loose_end; ++k) {
+                next = std::max(next, k->weight);
+            }
             for (auto i = end; i != begin;) {
                 --i;
                 i->next = next;
@@ -207,21 +213,37 @@ class DisjointConstraintState final : public AbstractConstraintState {
             return true;
         }
 
+        //! Propagate the given intervals, where length is the sum and weight the
+        //! maximum of their weights.
+        //!
+        //! An interval is loose if all intervals together fit between its bounds.
+        //! The intervals in a window containing a loose interval can neither be
+        //! overloaded nor push another interval out of the window. Hence, loose
+        //! intervals can only be pushed, namely by the intervals of a component
+        //! that their earliest placement intersects.
         [[nodiscard]] static auto run(Solver &solver, AbstractClauseCreator &cc, lit_t clit, bool force_update,
-                                      It begin, It end) -> bool {
+                                      It begin, It end, sum_t length, val_t weight) -> bool {
             // Note: the constraint could also be disabled as soon as all
             // subsequences became singletons.
-            std::sort(begin, end, [](auto const &a, auto const &b) -> auto { return upper(a) < upper(b); });
-            for (auto it = std::make_reverse_iterator(end), ie = std::make_reverse_iterator(begin);
+            auto loose = std::partition(
+                begin, end, [length](auto const &x) -> auto { return sum_t{x.right} - x.left + 1 < length; });
+            std::sort(begin, loose, [](auto const &a, auto const &b) -> auto { return upper(a) < upper(b); });
+            std::sort(loose, end, [](auto const &a, auto const &b) -> auto { return lower(a) < lower(b); });
+            for (auto it = std::make_reverse_iterator(loose), ie = std::make_reverse_iterator(begin);
                  it != ie && !cc.assignment().is_false(clit);) {
                 val_t min = lower(*it);
+                val_t max = upper(*it);
                 auto je = it.base();
                 bool has_change = force_update || it->changed;
                 for (++it; it != ie && upper(*it) >= min; ++it) {
                     min = std::min(lower(*it), min);
                     has_change = has_change || it->changed;
                 }
-                if (has_change && !Algorithm{solver, cc, it.base(), je, clit, {}}.propagate()) {
+                auto kb = std::partition_point(loose, end,
+                                               [&](auto const &x) -> auto { return sum_t{lower(x)} + weight <= min; });
+                auto ke = std::partition_point(kb, end, [&](auto const &x) -> auto { return lower(x) <= max; });
+                has_change = has_change || std::any_of(kb, ke, [](auto const &x) -> auto { return x.changed; });
+                if (has_change && !Algorithm{solver, cc, it.base(), je, kb, ke, clit, {}}.propagate()) {
                     return false;
                 }
             }
@@ -230,8 +252,10 @@ class DisjointConstraintState final : public AbstractConstraintState {
 
         Solver &solver;            // NOLINT
         AbstractClauseCreator &cc; // NOLINT
-        It begin;
+        It begin;                  //!< intervals of the component ordered by upper bounds
         It end;
+        It loose_begin; //!< loose intervals that can be pushed by the component
+        It loose_end;
         lit_t clit;
         std::vector<It> order; //!< intervals ordered by lower bounds (if needed)
     };
@@ -273,7 +297,11 @@ class DisjointConstraintState final : public AbstractConstraintState {
         bool force_update = force_update_ || (ass.is_true(clit) && ass.level(clit) == ass.decision_level());
         force_update_ = false;
 
+        sum_t length = 0;
+        val_t weight = 0;
         for (auto &x : intervals_) {
+            length += x.weight;
+            weight = std::max(weight, x.weight);
             auto &vs = solver.var_state(x.var);
             auto left = vs.lower_bound();
             auto right = vs.upper_bound() + x.weight - 1;
@@ -282,8 +310,10 @@ class DisjointConstraintState final : public AbstractConstraintState {
             x.right = right;
         }
 
-        return Algorithm<false>::run(solver, cc, clit, force_update, intervals_.begin(), intervals_.end()) &&
-               Algorithm<true>::run(solver, cc, clit, force_update, intervals_.begin(), intervals_.end());
+        return Algorithm<false>::run(solver, cc, clit, force_update, intervals_.begin(), intervals_.end(), length,
+                                     weight) &&
+               Algorithm<true>::run(solver, cc, clit, force_update, intervals_.begin(), intervals_.end(), length,
+                                    weight);
     }
 
     [[nodiscard]] auto check_solution(Solver const &solver) const -> bool override {

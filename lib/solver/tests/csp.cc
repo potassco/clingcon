@@ -475,6 +475,9 @@ TEST_CASE_METHOD(Fixture, "propagation strength", "[solving]") {
         // intervals that do not fit into a window with others are pushed
         REQUIRE(choices("&dom{0..1}=a. &dom{0..2}=x. &disjoint{ a@2; x@2 }.") == 0);
         REQUIRE(choices("&dom{1..2}=a. &dom{0..2}=x. &disjoint{ a@2; x@2 }.") == 0);
+        // the loose interval x is pushed past two components
+        REQUIRE(choices("&dom{0..0}=a. &dom{3..3}=b. &dom{0..5}=x. &disjoint{ a@2; b@2; x@4 }.") == 0);
+        REQUIRE(choices("&dom{-1.. -1}=a. &dom{-4.. -4}=b. &dom{-8.. -3}=x. &disjoint{ a@2; b@2; x@4 }.") == 0);
         // the interval starts before the ones in the window, which have equal bounds
         REQUIRE(choices("&dom{5..6}=a. &dom{5..6}=b. &dom{4..6}=x. &disjoint{ a@1; b@1; x@2 }.", false) == 0);
         REQUIRE(choices("&dom{-6.. -5}=a. &dom{-6.. -5}=b. &dom{-7.. -5}=x. &disjoint{ a@1; b@1; x@2 }.", false) == 0);
