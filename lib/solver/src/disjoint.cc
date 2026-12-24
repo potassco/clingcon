@@ -59,8 +59,8 @@ class DisjointConstraintState final : public AbstractConstraintState {
 
         //! Propagate the new lower bound b of an interval.
         [[nodiscard]] auto update_bound(std::vector<lit_t> &reason, Interval &i, val_t b) -> bool {
+            auto ass = cc.assignment();
             auto view = View<negated>{solver.var_state(i.var)};
-            reason.emplace_back(view.get_literal(solver, cc, view.lower() - 1));
             // Note: we cap the new lower bound here to the upper bound to
             // avoid introducing variables above the upper bound. It is
             // possible to introduce a new variable, but it would have to be
@@ -71,8 +71,17 @@ class DisjointConstraintState final : public AbstractConstraintState {
             // See for example the sum constraint state, which refines
             // reasons in the hope of getting better conflict but making
             // sure to avoid the above-mentioned cases.
-            auto bound = negated ? b + i.weight - 1 : b;
-            reason.emplace_back(-view.get_literal(solver, cc, std::min(bound - 1, view.upper())));
+            auto value = std::min((negated ? b + i.weight - 1 : b) - 1, view.upper());
+            // bounds are only propagated if the constraint literal is true
+            if (!ass.is_true(clit) && value < view.upper()) {
+                return true;
+            }
+            auto lit = -view.get_literal(solver, cc, value);
+            if (ass.is_true(lit)) {
+                return true;
+            }
+            reason.emplace_back(view.get_literal(solver, cc, view.lower() - 1));
+            reason.emplace_back(lit);
             return cc.add_clause(reason);
         }
 
@@ -115,6 +124,9 @@ class DisjointConstraintState final : public AbstractConstraintState {
                     if (!update_bound(*reason, *j, b + 1)) {
                         return false;
                     }
+                    if (cc.assignment().is_false(clit)) {
+                        return true;
+                    }
                     reason->resize(size);
                 }
             }
@@ -155,6 +167,9 @@ class DisjointConstraintState final : public AbstractConstraintState {
                 if (!insert(i)) {
                     return false;
                 }
+                if (cc.assignment().is_false(clit)) {
+                    break;
+                }
             }
             return true;
         }
@@ -164,7 +179,8 @@ class DisjointConstraintState final : public AbstractConstraintState {
             // Note: the constraint could also be disabled as soon as all
             // subsequences became singletons.
             std::sort(begin, end, [](auto const &a, auto const &b) -> auto { return upper(a) < upper(b); });
-            for (auto it = std::make_reverse_iterator(end), ie = std::make_reverse_iterator(begin); it != ie;) {
+            for (auto it = std::make_reverse_iterator(end), ie = std::make_reverse_iterator(begin);
+                 it != ie && !cc.assignment().is_false(clit);) {
                 val_t min = lower(*it);
                 auto je = it.base();
                 bool has_change = force_update || it->changed;
@@ -215,7 +231,12 @@ class DisjointConstraintState final : public AbstractConstraintState {
         // a fast O(n*log(n)) propagation algorithm.
         // TODO: the state could still be checked...
 
-        bool force_update = force_update_;
+        // Note: Bounds are only propagated if the constraint literal is true.
+        // Hence, everything has to be propagated on the level where it became
+        // true.
+        auto ass = cc.assignment();
+        auto clit = constraint_.literal();
+        bool force_update = force_update_ || (ass.is_true(clit) && ass.level(clit) == ass.decision_level());
         force_update_ = false;
 
         for (auto &x : intervals_) {
@@ -227,10 +248,8 @@ class DisjointConstraintState final : public AbstractConstraintState {
             x.right = right;
         }
 
-        return Algorithm<false>::run(solver, cc, constraint_.literal(), force_update, intervals_.begin(),
-                                     intervals_.end()) &&
-               Algorithm<true>::run(solver, cc, constraint_.literal(), force_update, intervals_.begin(),
-                                    intervals_.end());
+        return Algorithm<false>::run(solver, cc, clit, force_update, intervals_.begin(), intervals_.end()) &&
+               Algorithm<true>::run(solver, cc, clit, force_update, intervals_.begin(), intervals_.end());
     }
 
     [[nodiscard]] auto check_solution(Solver const &solver) const -> bool override {
