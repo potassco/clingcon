@@ -27,8 +27,6 @@
 
 #include <clingo/core.hh>
 
-#include <math/wide_integer/uintwide_t.h>
-
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
@@ -44,13 +42,12 @@
 
 namespace Clingcon {
 
-using level_t = uint32_t;                    //!< type for decision levels
-using lit_t = Clingo::SolverLiteral;         //!< type for solver and program literals
-using var_t = uint32_t;                      //!< indexes of variables
-using val_t = int32_t;                       //!< type for values of variables and coefficients
-using sum_t = int64_t;                       //!< type for summing up values
-using nsum_t = math::wide_integer::int128_t; //!< type for summing up values of nonlinear terms
-using co_var_t = std::pair<val_t, var_t>;    //!< coefficient/variable pair
+using level_t = uint32_t;                 //!< type for decision levels
+using lit_t = Clingo::SolverLiteral;      //!< type for solver and program literals
+using var_t = uint32_t;                   //!< indexes of variables
+using val_t = int32_t;                    //!< type for values of variables and coefficients
+using sum_t = int64_t;                    //!< type for summing up values
+using co_var_t = std::pair<val_t, var_t>; //!< coefficient/variable pair
 using CoVarVec = std::vector<co_var_t>;
 
 //! The maximum value for variables/coefficients in clingcon.
@@ -122,22 +119,15 @@ template <typename I> auto midpoint(I a, I b) noexcept -> I {
 }
 
 template <typename I> auto floordiv(I n, I m) -> I {
-    using std::div;
-    auto a = div(n, m);
-    if (((n < 0) ^ (m < 0)) && a.rem != 0) {
-        a.quot--;
-    }
-    return a.quot;
+    I quot = n / m;
+    // division truncates, which rounds up if the quotient is negative
+    return (n < 0) != (m < 0) && n % m != 0 ? quot - 1 : quot;
 }
 
 template <typename I> auto ceildiv(I n, I m) -> I {
-    using std::div;
-    auto a = div(n, m);
+    I quot = n / m;
     // division truncates, which rounds down if the quotient is positive
-    if (!((n < 0) ^ (m < 0)) && a.rem != 0) {
-        a.quot++;
-    }
-    return a.quot;
+    return (n < 0) == (m < 0) && n % m != 0 ? quot + 1 : quot;
 }
 
 //! Safely add a and b throwing an exception in case of overflow/underflow.
@@ -250,20 +240,5 @@ template <typename Int> auto safe_inv(Int a) -> Int {
 }
 
 } // namespace Clingcon
-
-namespace math::wide_integer {
-
-using Clingcon::nsum_t;
-
-struct ndiv_t {
-    nsum_t quot{0};
-    nsum_t rem{0};
-};
-
-inline auto div(nsum_t a, nsum_t b) -> ndiv_t {
-    return {a / b, a % b};
-}
-
-} // namespace math::wide_integer
 
 #endif // CLINGCON_TYPES_H

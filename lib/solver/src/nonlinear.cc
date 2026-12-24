@@ -77,18 +77,17 @@ class NonlinearConstraintState final : public AbstractConstraintState {
         auto clit = constraint_.literal();
         assert(!ass.is_false(clit));
 
-        nsum_t rhs = constraint_.rhs();
         auto [lower_xy, upper_xy] = nonlinear_bounds_(solver);
         auto [lower_z, upper_z] = linear_bounds_(solver);
 
         // skip constraints that cannot become false
-        if (upper_xy + upper_z <= rhs) {
+        if (upper_xy <= limit_(upper_z)) {
             solver.mark_inactive(*this);
             return true;
         }
 
         // the constraint literal has to be false
-        if (lower_xy + lower_z > rhs) {
+        if (lower_xy > limit_(lower_z)) {
             auto &reason = solver.temp_reason();
             add_nonlinear_reason_(solver, cc, reason);
             if (constraint_.has_var_z()) {
@@ -101,17 +100,18 @@ class NonlinearConstraintState final : public AbstractConstraintState {
         }
 
         // bounds are only propagated if the constraint literal is true
-        if (!ass.is_true(clit) || !constraint_.has_var_z()) {
+        if (!ass.is_true(clit) || lower_xy <= limit_(upper_z)) {
             return true;
         }
 
         // propagate the linear term: z <= floor((rhs - lower_xy) / co)
-        nsum_t slack = rhs - lower_xy;
+        // Note: The product cannot overflow because its value lies between
+        // rhs-upper_z and rhs-lower_z.
+        assert(constraint_.has_var_z());
+        auto slack = constraint_.rhs() - (co_xy_() * lower_xy);
         return visit_z_(solver, [&](auto view, sum_t co) -> bool {
-            nsum_t bound = floordiv(slack, nsum_t{co});
-            if (bound >= view.upper()) {
-                return true;
-            }
+            auto bound = floordiv(slack, co);
+            assert(view.lower() <= bound && bound < view.upper());
             auto &reason = solver.temp_reason();
             add_nonlinear_reason_(solver, cc, reason);
             reason.emplace_back(-clit);
@@ -121,33 +121,43 @@ class NonlinearConstraintState final : public AbstractConstraintState {
     }
 
     [[nodiscard]] auto check_solution(Solver const &solver) const -> bool override {
-        auto lhs =
-            nsum_t{constraint_.co_a()} * solver.get_value(constraint_.var_x()) * solver.get_value(constraint_.var_y());
-        if (constraint_.has_var_z()) {
-            lhs += nsum_t{constraint_.co_b()} * solver.get_value(constraint_.var_z());
-        }
-        return lhs <= nsum_t{constraint_.rhs()};
+        sum_t xy = sum_t{solver.get_value(constraint_.var_x())} * solver.get_value(constraint_.var_y());
+        sum_t z = constraint_.has_var_z() ? sum_t{constraint_.co_b()} * solver.get_value(constraint_.var_z()) : 0;
+        return (constraint_.co_a() > 0 ? xy : -xy) <= limit_(z);
     }
 
   private:
+    //! Get the absolute value of the coefficient of the nonlinear term.
+    [[nodiscard]] auto co_xy_() const -> sum_t { return std::abs(constraint_.co_a()); }
+
+    //! Get the largest value of the nonlinear term without its coefficient that
+    //! satisfies the constraint for the given value of the linear term.
+    //!
+    //! The nonlinear term multiplied with its coefficient does not necessarily
+    //! fit into Clingcon::sum_t. This is avoided by dividing the other side.
+    [[nodiscard]] auto limit_(sum_t linear) const -> sum_t { return floordiv(constraint_.rhs() - linear, co_xy_()); }
+
     //! Calculate the bounds of the linear term.
-    [[nodiscard]] auto linear_bounds_(Solver &solver) const -> std::pair<nsum_t, nsum_t> {
+    [[nodiscard]] auto linear_bounds_(Solver &solver) const -> std::pair<sum_t, sum_t> {
         if (!constraint_.has_var_z()) {
             return {0, 0};
         }
-        return visit_z_(solver, [](auto view, sum_t co) -> std::pair<nsum_t, nsum_t> {
-            return {nsum_t{co} * view.lower(), nsum_t{co} * view.upper()};
+        return visit_z_(solver, [](auto view, sum_t co) -> std::pair<sum_t, sum_t> {
+            return {co * view.lower(), co * view.upper()};
         });
     }
 
     //! Calculate the bounds of the nonlinear term.
-    [[nodiscard]] auto nonlinear_bounds_(Solver &solver) const -> std::pair<nsum_t, nsum_t> {
+    //!
+    //! Only the sign of its coefficient is taken into account.
+    [[nodiscard]] auto nonlinear_bounds_(Solver &solver) const -> std::pair<sum_t, sum_t> {
         auto &vs_x = solver.var_state(constraint_.var_x());
         auto &vs_y = solver.var_state(constraint_.var_y());
-        nsum_t lower_x = nsum_t{constraint_.co_a()} * vs_x.lower_bound();
-        nsum_t upper_x = nsum_t{constraint_.co_a()} * vs_x.upper_bound();
-        return std::minmax({nsum_t{lower_x * vs_y.lower_bound()}, nsum_t{lower_x * vs_y.upper_bound()},
-                            nsum_t{upper_x * vs_y.lower_bound()}, nsum_t{upper_x * vs_y.upper_bound()}});
+        sum_t sign = constraint_.co_a() > 0 ? 1 : -1;
+        auto lower_x = sign * vs_x.lower_bound();
+        auto upper_x = sign * vs_x.upper_bound();
+        return std::minmax({lower_x * vs_y.lower_bound(), lower_x * vs_y.upper_bound(), upper_x * vs_y.lower_bound(),
+                            upper_x * vs_y.upper_bound()});
     }
 
     //! Add literals explaining the bounds of the nonlinear term.

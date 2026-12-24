@@ -736,20 +736,12 @@ auto simplify(NonlinearTermVec &vec, bool drop_zero) -> val_t {
 
     // overflow checking (maybe put in separate function)
     check_valid_value(rhs);
-    nsum_t min = rhs;
-    nsum_t max = rhs;
     for (auto const &[co, vars] : vec) {
+        // Note: Constraints have at most one linear term. The coefficient of
+        // the nonlinear term is handled specially during propagation to prevent
+        // overflows.
         check_valid_value(co);
-        // Note: we only consider the linear part here. The coefficient of the
-        // non-linear part will be handled specially during propagation to
-        // prevent overflows.
-        if (vars.size() == 1) {
-            min = safe_add<nsum_t>(min, safe_mul<nsum_t>(co, co > 0 ? MIN_VAL : MAX_VAL));
-            max = safe_add<nsum_t>(max, safe_mul<nsum_t>(co, co > 0 ? MAX_VAL : MIN_VAL));
-        }
     }
-    safe_inv(min);
-    safe_inv(max);
 
     return rhs;
 }

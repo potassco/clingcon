@@ -433,6 +433,18 @@ TEST_CASE_METHOD(Fixture, "nsum") {
                "a=0 b=-1 c=0",  "a=0 b=-2 c=0",  "a=0 b=0 c=0",  "a=0 b=1 c=0",   "a=0 b=2 c=0",
                "a=1 b=-1 c=-1", "a=1 b=-2 c=-2", "a=1 b=0 c=0",  "a=1 b=1 c=1",   "a=1 b=2 c=2",
                "a=2 b=-1 c=-2", "a=2 b=-2 c=-4", "a=2 b=0 c=0",  "a=2 b=1 c=2",   "a=2 b=2 c=4"}));
+    SECTION("large values") {
+        // the nonlinear term does not fit into 64 bits
+        auto const *dom = "&dom { 1073741822..1073741823 } = x.\n"
+                          "&dom { 1073741823 } = y.\n";
+        REQUIRE(solve(std::string{dom} + "&nsum { 1073741823*x*y } >= 1073741823.\n") ==
+                S({"x=1073741822 y=1073741823", "x=1073741823 y=1073741823"}));
+        REQUIRE(solve(std::string{dom} + "&nsum { -1073741823*x*y } >= -1073741823.\n") == S({}));
+        // 32768*32768 exceeds the largest value of a variable by one
+        REQUIRE(solve("&dom { 32767..32768 } = x.\n"
+                      "&dom { 32768 } = y.\n"
+                      "&nsum { 1073741823*x*y; -1073741823*z } = 0.\n") == S({"x=32767 y=32768 z=1073709056"}));
+    }
 }
 
 TEST_CASE_METHOD(Fixture, "propagation strength", "[solving]") {
