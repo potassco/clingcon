@@ -41,3 +41,52 @@ def test_solve():
     ]
 
     gc.collect()
+
+
+def test_exception():
+    """
+    Test solving again after an exception in one of multiple threads.
+    """
+    prg = """
+    &dom { 0..9 } = x(K) :- K = 1..4.
+    { a(1..4) }.
+    &sum { x(K) } <= 5 :- a(K).
+    &sum { x(K) : K = 1..4 } = 18.
+    #program step.
+    &sum { x(1); x(2) } >= 9.
+    """
+
+    def solve(inject: bool) -> int:
+        lib = Library()
+        thy = Theory(lib, create_theory())
+        ctl = Control(lib, ["0", "-t4"])
+        thy.register(ctl)
+        thy.rewrite_string(lib, ctl, prg)
+
+        def on_model(model):
+            # Note: exceptions in the first thread are not handled by clasp
+            if inject and model.thread_id > 0:
+                raise RuntimeError("injected")
+
+        ctl.ground([("base", [])])
+        thy.prepare(ctl)
+        try:
+            ctl.solve(on_model=on_model)
+        except RuntimeError:
+            assert inject
+
+        num = 0
+
+        def count(_):
+            nonlocal num
+            num += 1
+
+        ctl.ground([("step", [])])
+        thy.prepare(ctl)
+        ctl.solve(on_model=count)
+        return num
+
+    num = solve(False)
+    assert num > 0
+    assert solve(True) == num
+    gc.collect()

@@ -734,9 +734,8 @@ class Solver {
     std::vector<LitmapEntry> litmap_;
     //! Facts that have not been integrated yet.
     //!
-    //! Each tuple contains the true or false literal, a variable, a value, and
-    //! the succeeding or preceding order literal, respectively.
-    std::vector<std::tuple<lit_t, var_t, val_t, lit_t>> factmap_;
+    //! Each tuple contains the true or false literal, a variable, and a value.
+    std::vector<std::tuple<lit_t, var_t, val_t>> factmap_;
     //! A mapping from constraints to constraint states.
     std::unordered_map<AbstractConstraint *, UniqueConstraintState> c2cs_;
     //! Watches mapping variables to a constraint state and a constraint

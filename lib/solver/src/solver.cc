@@ -435,9 +435,9 @@ auto Solver::update_literal(AbstractClauseCreator &cc, VarState &vs, val_t value
 
 auto Solver::add_fact_(VarState &vs, val_t value, bool truth) -> lit_t {
     auto lit = truth ? TRUE_LIT : -TRUE_LIT;
-    auto [prev, succ] = update_litmap_(vs, lit, value);
+    update_litmap_(vs, lit, value);
     vs.set_literal(value, lit);
-    factmap_.emplace_back(lit, vs.var(), value, truth ? succ : prev);
+    factmap_.emplace_back(lit, vs.var(), value);
     return lit;
 }
 
@@ -668,18 +668,26 @@ auto Solver::update_domain_(AbstractClauseCreator &cc, lit_t lit) -> bool {
     // Fact propagation. (Could also be put in the litmap...)
     if (lit == TRUE_LIT) {
         assert(ass.decision_level() == 0);
-        for (auto [fact_lit, var, value, prec_lit] : factmap_) {
+        // Note: Propagation can fail without a conflict on the top level if the
+        // search is interrupted. In this case, the facts that have not been
+        // integrated yet are kept for the next call. The neighboring literals
+        // are looked up here because they can change while a fact is pending.
+        auto integrate = [&](auto const &fact) -> bool {
+            auto [fact_lit, var, value] = fact;
             auto &vs = var_state(var);
-            if (!(fact_lit == TRUE_LIT ? update_bound_<false>(lvl, cc, var, TRUE_LIT, value, prec_lit)
-                                       : update_bound_<true>(lvl, cc, var, TRUE_LIT, value, prec_lit))) {
+            assert(vs.get_literal(value) == fact_lit);
+            if (!(fact_lit == TRUE_LIT ? update_bound_<false>(lvl, cc, var, TRUE_LIT, value, vs.lit_succ(value))
+                                       : update_bound_<true>(lvl, cc, var, TRUE_LIT, value, vs.lit_prev(value)))) {
                 return false;
             }
-            assert(vs.get_literal(value) == fact_lit);
             update_litmap_(vs, 0, value);
             vs.unset_literal(value);
-        }
-        factmap_.clear();
-        return true;
+            return true;
+        };
+        auto it = std::ranges::find_if_not(factmap_, integrate);
+        auto ret = it == factmap_.end();
+        factmap_.erase(factmap_.begin(), it);
+        return ret;
     }
 
     auto const &olit = litmap_at_(lit);
@@ -728,23 +736,22 @@ auto Solver::check(AbstractClauseCreator &cc, bool check_state) -> bool {
         }
 
         // propagate affected constraints
-        bool ret{true};
-        for (auto *cs : todo_) {
-            cs->mark_todo(false);
-            if (!ret) {
-                continue;
-            }
-
-            if (!ass.is_false(cs->constraint().literal())) {
-                if (!cs->propagate(*this, cc, check_state)) {
-                    ret = false;
-                }
-            } else {
+        // Note: As above, constraints that have not been propagated are kept if
+        // propagation fails. On higher levels, they are removed when
+        // backtracking. A failed constraint can already be inactive. It must not
+        // be propagated on higher levels because its watches are removed.
+        auto propagate = [&](AbstractConstraintState *cs) -> bool {
+            if (ass.is_false(cs->constraint().literal())) {
                 lvl.mark_inactive(*this, *cs);
+            } else if (!cs->removable(lvl.level()) && !cs->propagate(*this, cc, check_state)) {
+                return false;
             }
-        }
-        todo_.clear();
-
+            cs->mark_todo(false);
+            return true;
+        };
+        auto it = std::ranges::find_if_not(todo_, propagate);
+        auto ret = it == todo_.end();
+        todo_.erase(todo_.begin(), it);
         if (!ret) {
             return false;
         }
@@ -854,6 +861,13 @@ void Solver::check_full(AbstractClauseCreator &cc, bool check_solution) {
 }
 
 void Solver::update() {
+    // Note: The solver is still on a higher level if the search was aborted
+    // without backtracking. This happens if there is an exception in a thread
+    // other than the first.
+    while (levels_.size() > 1) {
+        undo();
+    }
+
     // reset minimize state
     minimize_bound_.reset();
     minimize_level_ = 0;
