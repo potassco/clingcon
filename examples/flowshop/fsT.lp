@@ -16,7 +16,7 @@ dur(I,M,D) :- assign(I,T), duration(T,M,D).
 
 % static domains (cumbersome but straight-forward)
 order(M,U,V) :- duration(T,M,D), U = (D,T), V = #min { (D',T') : duration(T',M,D'), (D',T') > U } < #sup.
-index_order(M,I,U) :- first(I), order(M,U,_), not order(M,_,U).
+index_order(M,I,U) :- first(I), order(M,U,_), not order(M,*,U).
 index_order(M,I,V) :- index_order(M,I-1,U), order(M,U,V).
 index_dur(M,I,D)     :- index_order(M,I,(D,_)).
 index_rev(M,L-I+F,D) :- index_dur(M,I,D), first(F), last(L).
