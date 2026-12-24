@@ -653,20 +653,11 @@ auto Solver::update_domain_(AbstractClauseCreator &cc, lit_t lit) -> bool {
 
     // On-the-fly simplification on the top-level.
     if (lit != TRUE_LIT && ass.decision_level() == 0 && ass.is_fixed(lit)) {
-        if (auto &olit = litmap_at_(lit); olit.valid(lit)) {
+        if (auto &olit = litmap_at_(lit); !olit.invalid()) {
             auto &vs = var_state(olit.var());
-            assert(vs.get_literal(olit.value()) == lit);
-            vs.set_literal(olit.value(), TRUE_LIT);
-            update_litmap_(vs, TRUE_LIT, olit.value());
-            factmap_.emplace_back(TRUE_LIT, olit.var(), olit.value(), olit.succ());
-            olit.unset();
-        }
-        if (auto &olit = litmap_at_(-lit); olit.valid(-lit)) {
-            auto &vs = var_state(olit.var());
-            assert(vs.get_literal(olit.value()) == -lit);
-            vs.set_literal(olit.value(), -TRUE_LIT);
-            update_litmap_(vs, -TRUE_LIT, olit.value());
-            factmap_.emplace_back(-TRUE_LIT, olit.var(), olit.value(), olit.prev());
+            auto truth = olit.valid(lit);
+            assert(vs.get_literal(olit.value()) == (truth ? lit : -lit));
+            add_fact_(vs, olit.value(), truth);
             olit.unset();
         }
         lit = TRUE_LIT;
@@ -679,36 +670,24 @@ auto Solver::update_domain_(AbstractClauseCreator &cc, lit_t lit) -> bool {
         assert(ass.decision_level() == 0);
         for (auto [fact_lit, var, value, prec_lit] : factmap_) {
             auto &vs = var_state(var);
-            if (fact_lit == TRUE_LIT) {
-                if (!update_bound_<false>(lvl, cc, var, TRUE_LIT, value, prec_lit)) {
-                    return false;
-                }
-                assert(vs.get_literal(value) == TRUE_LIT);
-                update_litmap_(vs, 0, value);
-                vs.unset_literal(value);
-            } else {
-                if (!update_bound_<true>(lvl, cc, var, TRUE_LIT, value, prec_lit)) {
-                    return false;
-                }
-                assert(vs.get_literal(value) == -TRUE_LIT);
-                update_litmap_(vs, 0, value);
-                vs.unset_literal(value);
+            if (!(fact_lit == TRUE_LIT ? update_bound_<false>(lvl, cc, var, TRUE_LIT, value, prec_lit)
+                                       : update_bound_<true>(lvl, cc, var, TRUE_LIT, value, prec_lit))) {
+                return false;
             }
+            assert(vs.get_literal(value) == fact_lit);
+            update_litmap_(vs, 0, value);
+            vs.unset_literal(value);
         }
         factmap_.clear();
         return true;
     }
 
-    if (auto const &olit = litmap_at_(lit);
-        olit.valid(lit) && !update_bound_<false>(lvl, cc, olit.var(), lit, olit.value(), olit.succ())) {
-        return false;
+    auto const &olit = litmap_at_(lit);
+    if (olit.invalid()) {
+        return true;
     }
-    if (auto const &olit = litmap_at_(-lit);
-        olit.valid(-lit) && !update_bound_<true>(lvl, cc, olit.var(), lit, olit.value(), olit.prev())) {
-        return false; // NOLINT
-    }
-
-    return true;
+    return olit.valid(lit) ? update_bound_<false>(lvl, cc, olit.var(), lit, olit.value(), olit.succ())
+                           : update_bound_<true>(lvl, cc, olit.var(), lit, olit.value(), olit.prev());
 }
 
 auto Solver::check(AbstractClauseCreator &cc, bool check_state) -> bool {
@@ -891,24 +870,16 @@ void Solver::update() {
 }
 
 auto Solver::update_bounds(AbstractClauseCreator &cc, Solver &other, bool check_state) -> bool {
+    // add a fact ensuring that the view is less than or equal to bound
+    auto update = [&](auto view, val_t bound) -> bool {
+        return view.upper() <= bound || cc.add_clause(std::to_array({view.update_literal(*this, cc, bound, true)}));
+    };
+
     auto it = var2vs_.begin();
-    for (auto &vs_other : other.var2vs_) {
+    for (auto const &vs_other : other.var2vs_) {
         auto &vs = *it++;
-
-        // update upper bounds
-        if (vs_other.upper_bound() < vs.upper_bound()) {
-            auto lit = update_literal(cc, vs, vs_other.upper_bound(), TruthValue::True);
-            if (!cc.add_clause(std::to_array({lit}))) {
-                return false;
-            }
-        }
-
-        // update lower bounds
-        if (vs.lower_bound() < vs_other.lower_bound()) {
-            auto lit = update_literal(cc, vs, vs_other.lower_bound() - 1, TruthValue::False);
-            if (!cc.add_clause(std::to_array({-lit}))) {
-                return false;
-            }
+        if (!update(View<false>{vs}, vs_other.upper_bound()) || !update(View<true>{vs}, -vs_other.lower_bound())) {
+            return false;
         }
     }
 
@@ -930,35 +901,23 @@ auto Solver::add_dom(AbstractClauseCreator &cc, lit_t lit, var_t var, IntervalSe
     }
     auto &vs = var_state(var);
 
-    std::optional<val_t> py;
-    for (auto [x, y] : domain) {
-        auto ly = py.has_value() ? -get_literal(cc, vs, *py - 1) : TRUE_LIT;
-        auto truth = TruthValue::Free;
-        if (lit == TRUE_LIT && ass.is_true(ly)) {
-            truth = TruthValue::False;
+    // Traverse the intervals of a view in descending order. If the view is
+    // smaller than the values in one interval, then it must not exceed the
+    // largest value in the next one.
+    auto add = [&](auto view, auto const &intervals) -> bool {
+        std::optional<val_t> last;
+        for (auto [x, y] : intervals) {
+            auto [min, max] = view.negated ? std::pair{1 - y, -x} : std::pair{x, y - 1};
+            auto less = last.has_value() ? view.get_literal(*this, cc, *last - 1) : TRUE_LIT;
+            auto fact = lit == TRUE_LIT && ass.is_true(less);
+            if (!cc.add_clause(std::to_array({-lit, -less, view.update_literal(*this, cc, max, fact)}))) {
+                return false;
+            }
+            last = min;
         }
-        auto lx = update_literal(cc, vs, x - 1, truth);
-        if (!cc.add_clause(std::to_array({-lit, -ly, -lx}))) {
-            return false;
-        }
-        py = y;
-    }
-
-    std::optional<val_t> px;
-    for (auto [x, y] : std::ranges::reverse_view(domain)) {
-        auto lx = px.has_value() ? get_literal(cc, vs, *px - 1) : TRUE_LIT;
-        auto truth = TruthValue::Free;
-        if (lit == TRUE_LIT && ass.is_true(lx)) {
-            truth = TruthValue::True;
-        }
-        auto ly = update_literal(cc, vs, y - 1, truth);
-        if (!cc.add_clause(std::to_array({-lit, -lx, ly}))) {
-            return false;
-        }
-        px = x;
-    }
-
-    return true;
+        return true;
+    };
+    return add(View<true>{vs}, domain) && add(View<false>{vs}, std::ranges::reverse_view(domain));
 }
 
 auto Solver::add_simple(AbstractClauseCreator &cc, lit_t clit, val_t co, var_t var, val_t rhs, bool strict) -> bool {
