@@ -23,6 +23,7 @@
 // }}}
 
 #include "clingcon/constraints.hh"
+#include "clingcon/view.hh"
 
 #include <set>
 #include <stdexcept>
@@ -53,18 +54,10 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     auto constraint() -> T & override { return constraint_; }
 
     void attach(Solver &solver) override {
-        lower_bound_ = upper_bound_ = 0;
         for (auto [co, var] : constraint_) {
-            auto &vs = solver.var_state(var);
             solver.add_var_watch(var, co, *this);
-            if (co > 0) {
-                lower_bound_ += static_cast<sum_t>(vs.lower_bound()) * co;
-                upper_bound_ += static_cast<sum_t>(vs.upper_bound()) * co;
-            } else {
-                lower_bound_ += static_cast<sum_t>(vs.upper_bound()) * co;
-                upper_bound_ += static_cast<sum_t>(vs.lower_bound()) * co;
-            }
         }
+        std::tie(lower_bound_, upper_bound_) = calculate_bounds_(solver);
     }
 
     void undo(val_t i, val_t diff) override {
@@ -163,17 +156,8 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
 
             // add reason literals
             for (auto [co, var] : constraint_) {
-                auto &vs = solver.var_state(var);
-
-                // calculate reason literal
-                auto [ret, lit] = calculate_reason_(solver, cc, slack, vs, co);
-                if (!ret) {
+                if (!add_reason_(solver, cc, slack, var, co, reason)) {
                     return false;
-                }
-
-                // append the reason literal
-                if (!ass.is_fixed(lit)) {
-                    reason.emplace_back(lit);
                 }
             }
 
@@ -187,83 +171,11 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         if (!ass.is_true(clit)) {
             return true;
         }
-        for (auto [co_r, var_r] : constraint_) {
-            auto &vs_r = solver.var_state(var_r);
-            lit_t lit_r = 0;
-            sum_t delta_r = 0;
-            sum_t value_r = 0;
-
-            // calculate the first value that would violate the constraint
-            if (co_r > 0) {
-                delta_r = -floordiv<sum_t>(slack + 1, -co_r);
-                value_r = vs_r.lower_bound() + delta_r;
-                assert(slack - (co_r * delta_r) < 0 && 0 <= slack - (co_r * (delta_r - 1)));
-                // values above the upper bound are already true;
-                if (value_r >= vs_r.upper_bound()) {
-                    continue;
-                }
-                // get the literal of the value;
-                if (vs_r.has_literal(value_r - 1)) {
-                    lit_r = solver.get_literal(cc, vs_r, value_r - 1);
-                }
-            } else {
-                delta_r = floordiv<sum_t>(slack + 1, co_r);
-                value_r = vs_r.upper_bound() + delta_r;
-                assert(slack - (co_r * delta_r) < 0 && 0 <= slack - (co_r * (delta_r + 1)));
-                // values below the lower bound are already false
-                if (value_r < vs_r.lower_bound()) {
-                    continue;
-                }
-                // get the literal of the value
-                if (vs_r.has_literal(value_r)) {
-                    lit_r = -solver.get_literal(cc, vs_r, value_r);
-                }
-            }
-
-            // build the reason if the literal has not already been propagated
-            if (lit_r == 0 || !ass.is_true(lit_r)) {
-                auto slack_r = slack - (co_r * delta_r);
-                assert(slack_r < 0);
-                auto &reason = solver.temp_reason();
-                // add the constraint itself
-                if (!ass.is_fixed(-clit)) {
-                    reason.emplace_back(-clit);
-                }
-                for (auto [co_a, var_a] : constraint_) {
-                    if (var_a == var_r) {
-                        continue;
-                    }
-                    auto &vs_a = solver.var_state(var_a);
-
-                    // calculate reason literal
-                    auto [ret, lit_a] = calculate_reason_(solver, cc, slack_r, vs_a, co_a);
-                    if (!ret) {
-                        return false;
-                    }
-
-                    // append the reason literal
-                    if (!ass.is_fixed(lit_a)) {
-                        reason.emplace_back(lit_a);
-                    }
-                }
-
-                // append the consequence
-                bool guess = !reason.empty() || tagged;
-                if (co_r > 0) {
-                    lit_r = solver.update_literal(cc, vs_r, value_r - 1, guess ? TruthValue::Free : TruthValue::True);
-                    reason.emplace_back(lit_r);
-                } else {
-                    lit_r = -solver.update_literal(cc, vs_r, value_r, guess ? TruthValue::Free : TruthValue::False);
-                    reason.emplace_back(lit_r);
-                }
-
-                // propagate the clause
-                if (!cc.add_clause(reason, tagged ? Clingo::ClauseFlags::tag : Clingo::ClauseFlags::none)) {
-                    return false;
-                }
-
-                // Literals might not be propagated on level 0.
-                assert(ass.is_true(lit_r) || ass.decision_level() == 0);
+        for (auto [co, var] : constraint_) {
+            if (!with_view(solver.var_state(var), co, [&, var = var](auto view, sum_t co) -> bool {
+                    return propagate_(solver, cc, slack, var, view, co);
+                })) {
+                return false;
             }
         }
         return true;
@@ -294,19 +206,21 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         }
     }
 
-    void check_state_(Solver &solver) {
+    //! Calculate the bounds of the sum.
+    [[nodiscard]] auto calculate_bounds_(Solver &solver) const -> std::pair<sum_t, sum_t> {
         sum_t lower = 0;
         sum_t upper = 0;
         for (auto [co, var] : constraint_) {
-            auto &vs = solver.var_state(var);
-            if (co > 0) {
-                lower += static_cast<sum_t>(co) * vs.lower_bound();
-                upper += static_cast<sum_t>(co) * vs.upper_bound();
-            } else {
-                lower += static_cast<sum_t>(co) * vs.upper_bound();
-                upper += static_cast<sum_t>(co) * vs.lower_bound();
-            }
+            with_view(solver.var_state(var), co, [&](auto view, sum_t co) -> void {
+                lower += co * view.lower();
+                upper += co * view.upper();
+            });
         }
+        return {lower, upper};
+    }
+
+    void check_state_(Solver &solver) {
+        auto [lower, upper] = calculate_bounds_(solver);
         if (lower != lower_bound_) {
             throw std::logic_error("invalid lower bound");
         }
@@ -318,93 +232,124 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         }
     }
 
-    [[nodiscard]] auto calculate_reason_(Solver &solver, AbstractClauseCreator &cc, sum_t &slack, VarState &vs,
-                                         val_t co) -> std::pair<bool, lit_t> {
+    //! Propagate the upper bound of the given view.
+    //!
+    //! The slack has to be non-negative.
+    template <class V>
+    [[nodiscard]] auto propagate_(Solver &solver, AbstractClauseCreator &cc, sum_t slack, var_t var, V view, sum_t co)
+        -> bool {
         auto ass = cc.assignment();
-        uint64_t found = 0;
-        lit_t lit{0};
-        bool ret = true;
+        auto clit = constraint_.literal();
 
-        if (co > 0) {
-            sum_t current = vs.lower_bound();
-            // the direct reason literal
-            auto lit_reason = solver.get_literal(cc, vs, static_cast<val_t>(current - 1));
-            lit = lit_reason;
-            assert(ass.is_false(lit));
-            if (solver.config().refine_reasons() && slack + co < 0 && ass.decision_level() > 0) {
-                auto delta = -floordiv<sum_t>(slack + 1, -co);
-                auto value = std::max<sum_t>(current + delta, vs.min_bound());
-                if (value < current) {
-                    // refine reason literal
-                    if (auto olit = vs.order_lit_ge(static_cast<val_t>(value - 1));
-                        olit.has_value() && olit->second + 1 < current) {
-                        found = 1;
-                        slack -= static_cast<sum_t>(co) * (olit->second + 1 - current);
-                        current = olit->second + 1;
-                        assert(slack < 0);
-                        lit = olit->first;
-                        // Note: The literal might have been introduced and
-                        // made true during constraint propagation.
-                        if (!ass.is_false(lit)) {
-                            assert(ass.is_true(lit));
-                            ret = cc.add_clause(std::to_array({lit_reason, -lit}));
-                        }
-                    }
-                    // introduce reason literal
-                    // Note: It is important to imply literals by the smallest
-                    // available literal to keep the state consistent.
-                    // Furthermore, we only introduce literals implied on the
-                    // current decision level to avoid backtracking.
-                    if (ret && solver.config().refine_introduce() && ass.level(lit) == ass.decision_level() &&
-                        value < current) {
-                        ++solver.statistics().introduced_reason;
-                        found = 1;
-                        slack -= static_cast<sum_t>(co) * (value - current);
-                        assert(slack < 0);
-                        auto refined = solver.get_literal(cc, vs, static_cast<val_t>(value - 1));
-                        assert(!ass.is_true(refined));
-                        ret = ass.is_false(refined) || cc.add_clause(std::to_array({lit, -refined}));
-                        lit = refined;
-                    }
-                }
+        // calculate the first value that would violate the constraint
+        auto delta = ceildiv<sum_t>(slack + 1, co);
+        auto value = view.lower() + delta;
+        assert(slack - (co * delta) < 0 && 0 <= slack - (co * (delta - 1)));
+
+        // values above the upper bound are already true
+        // TODO: For positive coefficients, this also skips the upper bound
+        // itself even though it violates the constraint.
+        if (V::negated ? value > view.upper() : value >= view.upper()) {
+            return true;
+        }
+        auto bound = static_cast<val_t>(value - 1);
+
+        // the literal has already been propagated
+        if (view.has_literal(bound) && ass.is_true(view.get_literal(solver, cc, bound))) {
+            return true;
+        }
+
+        // build the reason
+        slack -= co * delta;
+        assert(slack < 0);
+        auto &reason = solver.temp_reason();
+        if (!ass.is_fixed(-clit)) {
+            reason.emplace_back(-clit);
+        }
+        for (auto [co_a, var_a] : constraint_) {
+            if (var_a != var && !add_reason_(solver, cc, slack, var_a, co_a, reason)) {
+                return false;
             }
-        } else {
-            // symmetric case
-            sum_t current = vs.upper_bound();
-            auto lit_reason = -solver.get_literal(cc, vs, static_cast<val_t>(current));
-            lit = lit_reason;
-            assert(ass.is_false(lit));
-            if (solver.config().refine_reasons() && slack - co < 0 && ass.decision_level() > 0) {
-                auto delta = floordiv<sum_t>(slack + 1, co);
-                auto value = std::min<sum_t>(current + delta, vs.max_bound());
-                if (value > current) {
-                    // refine reason literal
-                    if (auto olit = vs.order_lit_le(static_cast<val_t>(value));
-                        olit.has_value() && olit->second > current) {
-                        found = 1;
-                        slack -= static_cast<sum_t>(co) * (olit->second - current);
-                        current = olit->second;
-                        assert(slack < 0);
-                        lit = -olit->first;
-                        if (!ass.is_false(lit)) {
-                            assert(ass.is_true(lit));
-                            ret = cc.add_clause(std::to_array({lit_reason, -lit}));
-                        }
-                    }
-                    // introduce reason literal
-                    if (ret && solver.config().refine_introduce() && ass.level(lit) == ass.decision_level() &&
-                        value > current) {
-                        ++solver.statistics().introduced_reason;
-                        found = 1;
-                        slack -= static_cast<sum_t>(co) * (value - current);
-                        assert(slack < 0);
-                        auto refined = -solver.get_literal(cc, vs, static_cast<val_t>(value));
-                        assert(!ass.is_true(refined));
-                        ret = ass.is_false(refined) || cc.add_clause(std::to_array({lit, -refined}));
-                        lit = refined;
-                    }
-                }
+        }
+
+        // append the consequence
+        auto lit = view.update_literal(solver, cc, bound, reason.empty() && !tagged);
+        reason.emplace_back(lit);
+
+        // propagate the clause
+        if (!cc.add_clause(reason, tagged ? Clingo::ClauseFlags::tag : Clingo::ClauseFlags::none)) {
+            return false;
+        }
+
+        // Literals might not be propagated on level 0.
+        assert(ass.is_true(lit) || ass.decision_level() == 0);
+        return true;
+    }
+
+    //! Add the reason literal for the given variable unless it is fixed.
+    [[nodiscard]] auto add_reason_(Solver &solver, AbstractClauseCreator &cc, sum_t &slack, var_t var, val_t co,
+                                   std::vector<lit_t> &reason) -> bool {
+        auto [ret, lit] = with_view(solver.var_state(var), co, [&](auto view, sum_t co) -> std::pair<bool, lit_t> {
+            return calculate_reason_(solver, cc, slack, view, co);
+        });
+        if (ret && !cc.assignment().is_fixed(lit)) {
+            reason.emplace_back(lit);
+        }
+        return ret;
+    }
+
+    //! Calculate a literal explaining the lower bound of the given view.
+    //!
+    //! If there is enough slack, literals for smaller bounds can be used. The
+    //! slack is adjusted accordingly but always stays negative.
+    template <class V>
+    [[nodiscard]] auto calculate_reason_(Solver &solver, AbstractClauseCreator &cc, sum_t &slack, V view, sum_t co)
+        -> std::pair<bool, lit_t> {
+        auto ass = cc.assignment();
+        sum_t current = view.lower();
+        // the direct reason literal
+        auto lit = view.get_literal(solver, cc, static_cast<val_t>(current - 1));
+        assert(ass.is_false(lit));
+        if (!solver.config().refine_reasons() || slack + co >= 0 || ass.decision_level() == 0) {
+            return {true, lit};
+        }
+
+        auto value = std::max<sum_t>(current + ceildiv<sum_t>(slack + 1, co), view.min());
+        if (value >= current) {
+            return {true, lit};
+        }
+
+        bool ret = true;
+        uint64_t found = 0;
+        // refine reason literal
+        if (auto olit = view.order_lit_ge(static_cast<val_t>(value - 1));
+            olit.has_value() && olit->second + 1 < current) {
+            found = 1;
+            slack -= co * (olit->second + 1 - current);
+            assert(slack < 0);
+            current = olit->second + 1;
+            // Note: The literal might have been introduced and made true
+            // during constraint propagation.
+            if (!ass.is_false(olit->first)) {
+                assert(ass.is_true(olit->first));
+                ret = cc.add_clause(std::to_array({lit, -olit->first}));
             }
+            lit = olit->first;
+        }
+        // introduce reason literal
+        // Note: It is important to imply literals by the smallest available
+        // literal to keep the state consistent. Furthermore, we only introduce
+        // literals implied on the current decision level to avoid
+        // backtracking.
+        if (ret && solver.config().refine_introduce() && ass.level(lit) == ass.decision_level() && value < current) {
+            ++solver.statistics().introduced_reason;
+            found = 1;
+            slack -= co * (value - current);
+            assert(slack < 0);
+            auto refined = view.get_literal(solver, cc, static_cast<val_t>(value - 1));
+            assert(!ass.is_true(refined));
+            ret = ass.is_false(refined) || cc.add_clause(std::to_array({lit, -refined}));
+            lit = refined;
         }
 
         solver.statistics().refined_reason += found;
@@ -456,56 +401,45 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
   private:
     SumConstraintState(SumConstraintState const &) = default;
 
+    //! Call the given function with the views, coefficients, and value ranges
+    //! relevant for the translation to a weight constraint.
+    //!
+    //! For values in the half-open range starting with the lower bound of the
+    //! view, order literals are necessary. Exceeding the last value violates
+    //! the constraint given the lower bounds of the other views.
+    template <class F> void visit_ranges_(Solver &solver, sum_t slack, F f) const {
+        for (auto [co, var] : constraint_) {
+            with_view(solver.var_state(var), co, [&](auto view, sum_t co) -> void {
+                f(view, co, std::min<sum_t>(view.lower() + floordiv<sum_t>(slack, co) + 1, view.upper()));
+            });
+        }
+    }
+
     //! Estimate the size of the translation in terms of the number of literals
     //! necessary for the weight constraint.
     auto literal_variable_ratio_(Solver &solver) const -> double {
         sum_t n = 0;
         sum_t estimate = 0;
-        sum_t slack = static_cast<sum_t>(constraint_.rhs()) - lower_bound_;
-        for (auto [co, var] : constraint_) {
-            auto &vs = solver.var_state(var);
-            if (vs.lower_bound() != vs.upper_bound()) {
+        visit_ranges_(solver, constraint_.rhs() - lower_bound_, [&](auto view, sum_t, sum_t end) -> void {
+            if (view.lower() != view.upper()) {
                 n += 1;
             }
-            if (co > 0) {
-                auto diff = slack + (static_cast<sum_t>(co) * vs.lower_bound());
-                auto value = floordiv<sum_t>(diff, co);
-                assert(value >= vs.lower_bound());
-                estimate += std::min<sum_t>(value + 1, vs.upper_bound()) - vs.lower_bound();
-            } else {
-                auto diff = slack + (static_cast<sum_t>(co) * vs.upper_bound());
-                auto value = -floordiv<sum_t>(diff, -co);
-                assert(value <= vs.upper_bound());
-                estimate += vs.upper_bound() - std::max<sum_t>(value - 1, vs.lower_bound());
-            }
-        }
+            estimate += end - view.lower();
+        });
         return n > 0 ? static_cast<double>(estimate) / static_cast<double>(n) : 0;
     }
 
-    //! Translate the constraint to weight a constraint.
-    std::pair<bool, bool> weight_translate_(Solver &solver, InitClauseCreator &cc, sum_t slack) { // NOLINT
+    //! Translate the constraint to a weight constraint.
+    auto weight_translate_(Solver &solver, InitClauseCreator &cc, sum_t slack) -> std::pair<bool, bool> {
         // translate small enough constraint
         // Note: this magic number can be dangerous if there is a huge number of
         // variables.
         std::vector<Clingo::WeightedLiteral> wlits;
-        for (auto [co, var] : constraint_) {
-            auto &vs = solver.var_state(var);
-            if (co > 0) {
-                auto diff = slack + (static_cast<sum_t>(co) * vs.lower_bound());
-                auto value = floordiv<sum_t>(diff, co);
-                assert(value >= vs.lower_bound());
-                for (sum_t i = vs.lower_bound(), e = std::min<sum_t>(value + 1, vs.upper_bound()); i != e; ++i) {
-                    wlits.emplace_back(-solver.get_literal(cc, vs, static_cast<val_t>(i)), co);
-                }
-            } else {
-                auto diff = slack + (static_cast<sum_t>(co) * vs.upper_bound());
-                auto value = -floordiv<sum_t>(diff, -co);
-                assert(value <= vs.upper_bound());
-                for (sum_t i = std::max<sum_t>(value - 1, vs.lower_bound()), e = vs.upper_bound(); i != e; ++i) {
-                    wlits.emplace_back(solver.get_literal(cc, vs, static_cast<val_t>(i)), -co);
-                }
+        visit_ranges_(solver, slack, [&](auto view, sum_t co, sum_t end) -> void {
+            for (sum_t value = view.lower(); value != end; ++value) {
+                wlits.emplace_back(-view.get_literal(solver, cc, static_cast<val_t>(value)), static_cast<val_t>(co));
             }
-        }
+        });
         if (std::numeric_limits<val_t>::min() < slack && slack < std::numeric_limits<val_t>::max()) {
             // Note: For strict constraints, we can actually use the
             // equivalence here and only add one weight constraint instead of
@@ -521,184 +455,118 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
         return {true, false};
     }
 
-    auto clause_estimate_(Solver &solver, sum_t lower, sum_t upper, sum_t maximum) -> bool {
-        std::vector<std::tuple<size_t, sum_t, sum_t, sum_t>> todo{{0, 1, lower, upper}};
-        sum_t estimate{0};
+    //! Traverse the clauses representing the constraint.
+    //!
+    //! Each clause stands for a minimal set of upper bounds of which one has to
+    //! hold. The function selects bounds in the order of the variables in the
+    //! constraint until the lower bound of the sum exceeds the
+    //! right-hand-side if all of them are violated.
+    //!
+    //! Parameters lower and upper are the differences between the
+    //! right-hand-side and the lower and upper bound of the sum, respectively.
+    //!
+    //! The function uses the following callbacks, where the traversal stops if
+    //! one of the ones returning a Boolean returns false:
+    //! - `expand(n) -> bool`: there are n bounds to select from for the next
+    //!   variable,
+    //! - `select(i, value) -> void`: the i-th view has to be less than or equal
+    //!   to the value, and
+    //! - `clause(n) -> bool`: the bounds selected for the first n variables
+    //!   form a clause.
+    template <class Expand, class Select, class Clause>
+    [[nodiscard]] auto traverse_clauses_(Solver &solver, sum_t lower, sum_t upper, Expand expand, Select select,
+                                         Clause clause) const -> bool {
+        struct Node {
+            size_t index; //!< index of the variable
+            sum_t first;  //!< smallest bound to select
+            sum_t last;   //!< largest (and next) bound to select
+            sum_t lower;  //!< value of parameter lower after selecting last
+            sum_t upper;  //!< value of parameter upper after selecting last
+        };
+        std::vector<Node> todo;
 
+        auto push = [&](size_t index, sum_t lower, sum_t upper) -> bool {
+            assert(lower >= 0 && upper < 0 && index < constraint_.size());
+            auto [co, var] = constraint_[index];
+            return with_view(solver.var_state(var), co, [&](auto view, sum_t co) -> bool {
+                auto first = std::max<sum_t>(view.lower() - 1, view.upper() + floordiv<sum_t>(upper, co));
+                auto last = std::min<sum_t>(view.upper() - 1, view.lower() + floordiv<sum_t>(lower, co));
+                assert(view.lower() <= last + 1 && first <= view.upper());
+                todo.emplace_back(Node{index, first, last, lower - (co * (last - view.lower() + 1)),
+                                       upper + (co * (view.upper() - last - 1))});
+                return expand(last - first + 1);
+            });
+        };
+
+        if (!push(0, lower, upper)) {
+            return false;
+        }
         while (!todo.empty()) {
-            auto [i, n, lower, upper] = todo.back();
-
-            if (n <= 0) {
+            auto &node = todo.back();
+            if (node.first > node.last) {
                 todo.pop_back();
                 continue;
             }
 
-            if (i > 0) {
-                auto co = constraint_[i - 1].first;
-                if (co > 0) {
-                    todo.back() = std::tuple(i, n - 1, lower + co, upper + co);
-                } else {
-                    todo.back() = std::tuple(i, n - 1, lower - co, upper - co);
-                }
-                estimate -= 1;
-            } else {
-                todo.pop_back();
-            }
+            // select the next bound and advance the node
+            auto [index, first, last, lower, upper] = node;
+            auto co = std::abs(static_cast<sum_t>(constraint_[index].first));
+            --node.last;
+            node.lower += co;
+            node.upper += co;
 
-            if (lower < 0) {
-                estimate += 1;
-                if (estimate >= maximum) {
-                    return false;
-                }
-                continue;
-            }
-
-            assert(upper < 0 && i < constraint_.size());
-
-            auto [co, var] = constraint_[i];
-            auto &vs = solver.var_state(var);
-
-            sum_t value_lower{0};
-            sum_t value_upper{0};
-            if (co > 0) {
-                auto diff_lower = upper + (static_cast<sum_t>(co) * vs.upper_bound());
-                auto diff_upper = lower + (static_cast<sum_t>(co) * vs.lower_bound());
-                value_lower = std::max<sum_t>(vs.lower_bound(), floordiv<sum_t>(diff_lower, co) + 1);
-                value_upper = std::min<sum_t>(vs.upper_bound(), floordiv<sum_t>(diff_upper, co) + 1);
-                lower = lower - (static_cast<sum_t>(co) * (value_upper - vs.lower_bound()));
-                upper = upper + (static_cast<sum_t>(co) * (vs.upper_bound() - value_upper));
-            } else {
-                auto diff_upper = upper + (static_cast<sum_t>(co) * vs.lower_bound());
-                auto diff_lower = lower + (static_cast<sum_t>(co) * vs.upper_bound());
-                value_lower = std::max<sum_t>(vs.lower_bound(), -floordiv<sum_t>(diff_lower, -co) - 1);
-                value_upper = std::min<sum_t>(vs.upper_bound(), -floordiv<sum_t>(diff_upper, -co) - 1);
-                lower = lower - (static_cast<sum_t>(co) * (value_lower - vs.upper_bound()));
-                upper = upper + (static_cast<sum_t>(co) * (vs.lower_bound() - value_lower));
-            }
-
-            n = value_upper - value_lower + 1;
-            estimate += n;
-            if (estimate >= maximum) {
+            select(index, last);
+            if (!(lower < 0 ? clause(index + 1) : push(index + 1, lower, upper))) {
                 return false;
             }
-            todo.emplace_back(i + 1, n, lower, upper);
         }
 
         return true;
     }
 
+    //! Check if the translation to clauses is smaller than the given maximum.
+    //!
+    //! The estimate is the largest number of clauses plus pending bounds
+    //! encountered during the traversal.
+    auto clause_estimate_(Solver &solver, sum_t lower, sum_t upper, sum_t maximum) const -> bool {
+        sum_t estimate{0};
+        return traverse_clauses_(
+            solver, lower, upper,
+            [&](sum_t n) -> bool {
+                estimate += n;
+                return estimate < maximum;
+            },
+            [&](size_t, sum_t) -> void { --estimate; }, [&](size_t) -> bool { return ++estimate < maximum; });
+    }
+
+    //! Translate the constraint to clauses.
+    //!
+    //! If parameter literals_only is true, then only the necessary order
+    //! literals are introduced.
     auto clause_translate_(Solver &solver, AbstractClauseCreator &cc, sum_t lower, sum_t upper,
-                           bool literals_only) -> bool { // NOLINT
+                           bool literals_only) const -> bool {
         auto clit = cc.assignment().is_false(-constraint_.literal()) ? -TRUE_LIT : -constraint_.literal();
-        std::vector<std::tuple<size_t, size_t, sum_t, sum_t, sum_t, sum_t>> todo{{0, 0, 0, 0, lower, upper}};
-        std::vector<lit_t> clause(constraint_.size() + 1, 0);
+        std::vector<lit_t> selected(constraint_.size(), 0);
+        std::vector<lit_t> clause;
+        clause.reserve(constraint_.size() + 1);
 
-#if 0 // NOLINT
-        CoVarVec elements;
-        elements.assign(constraint_.begin(), constraint_.end());
-        std::sort(elements.begin(), elements.end(), [&](auto const &a, auto const &b) {
-            // sort by coefficient (ascending)
-            if (std::abs(a.first) != std::abs(b.first)) {
-                return std::abs(a.first) > std::abs(b.first);
-            }
-            // I do not see why any of the below should matter...
-            auto &vs_a = solver.var_state(a.second);
-            auto &vs_b = solver.var_state(b.second);
-            // sort by minimum value (ascending)
-            sum_t min_a{0};
-            sum_t min_b{0};
-            if (a.first > 0) {
-                min_a = a.first * vs_a.lower_bound();
-            }
-            else {
-                min_a = a.first * vs_a.upper_bound();
-            }
-            if (b.first > 0) {
-                min_b = b.first * vs_b.lower_bound();
-            }
-            else {
-                min_b = b.first * vs_b.upper_bound();
-            }
-            if (min_a != min_b) {
-                return min_a > min_b;
-            }
-            // sort by domain size (descending)
-            val_t size_a = vs_a.upper_bound() - vs_a.lower_bound();
-            val_t size_b = vs_b.upper_bound() - vs_b.lower_bound();
-            if (size_a != size_b) {
-                return size_a < size_b;
-            }
-            // sort by variable name
-            return a.second < b.second;
-        });
-#else
-        auto &elements = constraint_;
-#endif
-
-        while (!todo.empty()) {
-            auto [i, j, value_lower, value_upper, lower, upper] = todo.back();
-
-            if (value_lower > value_upper) {
-                todo.pop_back();
-                continue;
-            }
-
-            lit_t lit{0};
-
-            if (i > 0) {
-                auto [co, var] = elements[i - 1];
-                auto &vs = solver.var_state(var);
-                if (co > 0) {
-                    todo.back() = std::tuple(i, j, value_lower, value_upper - 1, lower + co, upper + co);
-                    lit = solver.get_literal(cc, vs, static_cast<val_t>(value_upper));
-                } else {
-                    todo.back() = std::tuple(i, j, value_lower + 1, value_upper, lower - co, upper - co);
-                    lit = -solver.get_literal(cc, vs, static_cast<val_t>(value_lower));
+        return traverse_clauses_(
+            solver, lower, upper, [](sum_t) -> bool { return true; },
+            [&](size_t i, sum_t value) -> void {
+                auto [co, var] = constraint_[i];
+                selected[i] = with_view(solver.var_state(var), co, [&](auto view, sum_t) -> lit_t {
+                    return view.get_literal(solver, cc, static_cast<val_t>(value));
+                });
+            },
+            [&](size_t n) -> bool {
+                if (literals_only) {
+                    return true;
                 }
-            } else {
-                todo.pop_back();
-                lit = clit;
-            }
-
-            if (lit != -TRUE_LIT) {
-                clause[j] = lit;
-                j += 1;
-            }
-
-            if (lower < 0) {
-                if (!literals_only && !cc.add_clause({clause.data(), clause.data() + j})) { // NOLINT
-                    return false;
-                }
-                continue;
-            }
-
-            assert(upper < 0 && i < elements.size());
-
-            auto [co, var] = elements[i];
-            auto &vs = solver.var_state(var);
-
-            if (co > 0) {
-                auto diff_lower = upper + (static_cast<sum_t>(co) * vs.upper_bound());
-                auto diff_upper = lower + (static_cast<sum_t>(co) * vs.lower_bound());
-                value_lower = std::max<sum_t>(vs.lower_bound() - 1, floordiv<sum_t>(diff_lower, co));
-                value_upper = std::min<sum_t>(vs.upper_bound() - 1, floordiv<sum_t>(diff_upper, co));
-                lower = lower - (static_cast<sum_t>(co) * (value_upper - vs.lower_bound() + 1));
-                upper = upper + (static_cast<sum_t>(co) * (vs.upper_bound() - value_upper - 1));
-            } else {
-                auto diff_upper = upper + (static_cast<sum_t>(co) * vs.lower_bound());
-                auto diff_lower = lower + (static_cast<sum_t>(co) * vs.upper_bound());
-                value_lower = std::max<sum_t>(vs.lower_bound(), -floordiv<sum_t>(diff_lower, -co) - 1);
-                value_upper = std::min<sum_t>(vs.upper_bound(), -floordiv<sum_t>(diff_upper, -co) - 1);
-                upper = upper + (static_cast<sum_t>(co) * (vs.lower_bound() - value_lower));
-                lower = lower - (static_cast<sum_t>(co) * (value_lower - vs.upper_bound()));
-            }
-
-            assert(vs.lower_bound() <= value_upper + 1);
-            assert(value_lower <= vs.upper_bound());
-            todo.emplace_back(i + 1, j, value_lower, value_upper, lower, upper);
-        }
-
-        return true;
+                clause.assign({clit});
+                clause.insert(clause.end(), selected.begin(), selected.begin() + static_cast<ptrdiff_t>(n));
+                std::erase(clause, -TRUE_LIT);
+                return cc.add_clause(clause);
+            });
     }
 };
 

@@ -23,6 +23,7 @@
 // }}}
 
 #include "clingcon/solver.hh"
+#include "clingcon/view.hh"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -98,6 +99,43 @@ TEST_CASE("varstate", "[varstate]") { // NOLINT
             REQUIRE(c == std::min(std::max(0, i - j + 1), i + n + 1));
         }
     }
+}
+
+TEST_CASE("view", "[view]") {
+    // order literals x<=-1 and x<=2
+    VarState vs(0, -4, 7);
+    vs.set_literal(-1, 5);
+    vs.set_literal(2, 6);
+    vs.push_lower(1);
+    vs.lower_bound(-2);
+
+    using Opt = VarState::OrderLiteralOpt;
+    with_view(vs, 3, [](auto view, sum_t co) -> void {
+        REQUIRE(!view.negated);
+        REQUIRE(co == 3);
+        REQUIRE(view.lower() == -2);
+        REQUIRE(view.upper() == 7);
+        REQUIRE(view.min() == -4);
+        REQUIRE(view.has_literal(2));
+        REQUIRE(!view.has_literal(1));
+        REQUIRE(view.order_lit_ge(-1) == Opt{{5, -1}});
+        REQUIRE(view.order_lit_ge(0) == Opt{{6, 2}});
+        REQUIRE(view.order_lit_ge(3) == std::nullopt);
+    });
+    // -x<=-3 is equivalent to not x<=2 and -x<=0 to not x<=-1
+    with_view(vs, -3, [](auto view, sum_t co) -> void {
+        REQUIRE(view.negated);
+        REQUIRE(co == 3);
+        REQUIRE(view.lower() == -7);
+        REQUIRE(view.upper() == 2);
+        REQUIRE(view.min() == -7);
+        REQUIRE(view.has_literal(-3));
+        REQUIRE(view.has_literal(0));
+        REQUIRE(!view.has_literal(-2));
+        REQUIRE(view.order_lit_ge(-7) == Opt{{-6, -3}});
+        REQUIRE(view.order_lit_ge(-2) == Opt{{-5, 0}});
+        REQUIRE(view.order_lit_ge(1) == std::nullopt);
+    });
 }
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers)

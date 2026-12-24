@@ -9,7 +9,8 @@ set(header-group-clingcon
     "include/clingcon/propagator.hh"
     "include/clingcon/solver.hh"
     "include/clingcon/statistics.hh"
-    "include/clingcon/types.hh")
+    "include/clingcon/types.hh"
+    "include/clingcon/view.hh")
 source_group("${ide_header_group}\\clingcon" FILES ${header-group-clingcon})
 set(header
     ${header-group-clingcon})
