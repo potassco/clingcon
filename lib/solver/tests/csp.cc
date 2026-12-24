@@ -155,6 +155,8 @@ TEST_CASE_METHOD(Fixture, "disjoint", "[solving]") {
             S({"x=1 y=1 z=1", "x=2 y=1 z=1"}));
     REQUIRE(solve("&dom{1..2}=x. &dom{1..1}=y. &dom{3..3}=z. {a}. &disjoint{x@1;y@1;z@1} :- a.") ==
             S({"a x=2 y=1 z=3", "x=1 y=1 z=3", "x=2 y=1 z=3"}));
+    // the sum of the durations exceeds the range of 32-bit integers
+    REQUIRE(solve("&disjoint{ x(X)@1000000000 : X=1..4 }.") == S({}));
     REQUIRE(solve("&dom{1..4}=x. &dom{1..4}=y. &disjoint{x@3;y@3}.") == S({"x=1 y=4", "x=4 y=1"}));
     REQUIRE(solve("&dom{1..5}=x. &dom{1..5}=y. &dom{1..5}=z. &disjoint{x@2; y@2; z@2}.") ==
             S({"x=1 y=3 z=5", "x=1 y=5 z=3", "x=3 y=1 z=5", "x=3 y=5 z=1", "x=5 y=1 z=3", "x=5 y=3 z=1"}));

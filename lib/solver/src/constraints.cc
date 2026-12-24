@@ -1331,7 +1331,7 @@ class DisjointConstraintState final : public AbstractConstraintState {
         val_t last_left;
         val_t last_right;
         val_t weight;
-        val_t u;
+        sum_t u; //!< earliest end of all intervals starting at or after this one
     };
 
     //! Propagates the lower bounds of (negated) elements.
