@@ -23,8 +23,6 @@
 // }}}
 
 #include "clingcon/parsing.hh"
-#include "clingcon/base.hh"
-#include "clingcon/util.hh"
 
 #include <algorithm>
 #include <clingo/ast.hh>

@@ -1,0 +1,89 @@
+// {{{ MIT License
+//
+// Copyright 2020 Roland Kaminski
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//
+// }}}
+
+#include "clingcon/interval_set.hh"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <initializer_list>
+#include <vector>
+
+using namespace Clingcon;
+
+// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers)
+
+TEST_CASE("interval-set", "[util]") { // NOLINT
+    auto equal = [](IntervalSet<int> &a, std::initializer_list<std::pair<const int, int>> b) -> bool {
+        return std::ranges::equal(a, b);
+    };
+    IntervalSet<int> a;
+
+    REQUIRE(a.empty());
+    a.add(1, 2);
+    REQUIRE(equal(a, {{1, 2}}));
+    REQUIRE(!a.empty());
+    a.add(3, 4);
+    REQUIRE(equal(a, {{1, 2}, {3, 4}}));
+    a.add(2, 3);
+    REQUIRE(equal(a, {{1, 4}}));
+    a.add(0, 5);
+    REQUIRE(equal(a, {{0, 5}}));
+
+    IntervalSet<int> b;
+    b.add(2, 6);
+    b.add(7, 10);
+    a.extend(b);
+
+    a.clear();
+    a.add(1, 2);
+    a.add(3, 4);
+    a.add(5, 7);
+    std::vector<int> enu;
+    a.enumerate([&enu](int x) -> bool {
+        enu.emplace_back(x);
+        return true;
+    });
+    REQUIRE(enu == (std::vector<int>{1, 3, 5, 6}));
+
+    REQUIRE(!a.contains(0));
+    REQUIRE(a.contains(1));
+    REQUIRE(!a.contains(2));
+    REQUIRE(a.contains(3));
+    REQUIRE(!a.contains(4));
+    REQUIRE(a.contains(5));
+    REQUIRE(a.contains(6));
+    REQUIRE(!a.contains(7));
+
+    REQUIRE(a.contains(1, 2));
+    REQUIRE(a.contains(3, 4));
+    REQUIRE(a.contains(5, 6));
+    REQUIRE(a.contains(6, 7));
+    REQUIRE(a.contains(5, 7));
+    REQUIRE(!a.contains(0, 2));
+    REQUIRE(!a.contains(1, 3));
+    REQUIRE(!a.contains(0, 3));
+}
+
+// NOLINTEND(cppcoreguidelines-avoid-magic-numbers)

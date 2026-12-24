@@ -25,8 +25,11 @@
 #ifndef CLINGCON_SOLVER_H
 #define CLINGCON_SOLVER_H
 
-#include <clingcon/base.hh>
-#include <clingcon/util.hh>
+#include <clingcon/clause_creator.hh>
+#include <clingcon/config.hh>
+#include <clingcon/interval_set.hh>
+#include <clingcon/statistics.hh>
+#include <clingcon/types.hh>
 #include <map>
 #include <unordered_map>
 

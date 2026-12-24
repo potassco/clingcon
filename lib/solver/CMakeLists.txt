@@ -1,12 +1,15 @@
 # [[[header: include
 set(ide_header_group "Header Files")
 set(header-group-clingcon
-    "include/clingcon/base.hh"
+    "include/clingcon/clause_creator.hh"
+    "include/clingcon/config.hh"
     "include/clingcon/constraints.hh"
+    "include/clingcon/interval_set.hh"
     "include/clingcon/parsing.hh"
     "include/clingcon/propagator.hh"
     "include/clingcon/solver.hh"
-    "include/clingcon/util.hh")
+    "include/clingcon/statistics.hh"
+    "include/clingcon/types.hh")
 source_group("${ide_header_group}\\clingcon" FILES ${header-group-clingcon})
 set(header
     ${header-group-clingcon})
@@ -28,10 +31,12 @@ set(test-group
     "tests/assumptions.cc"
     "tests/csp.cc"
     "tests/fs.cc"
+    "tests/interval_set.cc"
     "tests/money.cc"
     "tests/parsing.cc"
     "tests/solve.hh"
-    "tests/util.cc")
+    "tests/solver.cc"
+    "tests/types.cc")
 source_group("${ide_test_group}" FILES ${test-group})
 set(test
     ${test-group})

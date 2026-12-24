@@ -22,21 +22,66 @@
 //
 // }}}
 
-#ifndef CLINGCON_UTIL_H
-#define CLINGCON_UTIL_H
+#ifndef CLINGCON_TYPES_H
+#define CLINGCON_TYPES_H
 
-#include <chrono>
+#include <clingo/core.hh>
+
+#include <math/wide_integer/uintwide_t.h>
+
+#include <cstdint>
 #include <cstdlib>
-#include <map>
+#include <limits>
 #include <stdexcept>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
-//! @file clingcon/util.hh
-//! Very general utility functions.
+//! @file clingcon/types.hh
+//! Basic types and arithmetic functions.
 //!
 //! @author Roland Kaminski
 
 namespace Clingcon {
+
+using level_t = uint32_t;                    //!< type for decision levels
+using lit_t = Clingo::SolverLiteral;         //!< type for solver and program literals
+using var_t = uint32_t;                      //!< indexes of variables
+using val_t = int32_t;                       //!< type for values of variables and coefficients
+using sum_t = int64_t;                       //!< type for summing up values
+using nsum_t = math::wide_integer::int128_t; //!< type for summing up values of nonlinear terms
+using co_var_t = std::pair<val_t, var_t>;    //!< coefficient/variable pair
+using CoVarVec = std::vector<co_var_t>;
+
+//! The maximum value for variables/coefficients in clingcon.
+//!
+//! This is the largest supported integer value. It is chosen like this so that
+//! MAX_VAL-MIN_VAL does not overflow and we can always add 1 even to the
+//! difference.
+constexpr val_t MAX_VAL = std::numeric_limits<val_t>::max() / 2;
+//! The minimum value for variables/coefficients in clingcon.
+//!
+//! The minimum is chosen so that the product of two values will always fit
+//! into Clingcon::sum_t.
+constexpr val_t MIN_VAL = -MAX_VAL;
+
+constexpr lit_t TRUE_LIT{1}; //!< The true literal.
+constexpr var_t INVALID_VAR{std::numeric_limits<var_t>::max()};
+
+//! Test whether a variable is valid.
+inline auto is_valid_var(var_t var) -> bool {
+    return var < INVALID_VAR;
+}
+
+template <class I> inline auto check_valid_value(I val) -> val_t {
+    if (val < MIN_VAL) {
+        throw std::underflow_error("value too small");
+    }
+    if (val > MAX_VAL) {
+        throw std::overflow_error("value too large");
+    }
+    return val;
+}
 
 namespace detail {
 
@@ -94,188 +139,6 @@ template <typename I> auto ceildiv(I n, I m) -> I {
     }
     return a.quot;
 }
-
-//! Simple timer that adds the elapsed time to the given `double` upon
-//! destruction.
-class Timer {
-    using Clock = std::chrono::steady_clock;
-    using Time = std::chrono::time_point<Clock>;
-    using Duration = std::chrono::duration<double>;
-
-  public:
-    //! Start the timer given a target where to store the elapsed time.
-    explicit Timer(double &target) : target_{target}, start_{Clock::now()} {}
-
-    //! Stop the timer storing the result.
-    ~Timer() { target_ += Duration{Clock::now() - start_}.count(); }
-
-    Timer(Timer const &) = delete;
-    Timer(Timer &&) = delete;
-    auto operator=(Timer const &) -> Timer & = delete;
-    auto operator=(Timer &&) -> Timer & = delete;
-
-  private:
-    double &target_;
-    Time start_;
-};
-
-//! Simplistic interval set class restricted to methods needed to implement
-//! `&dom` statements.
-template <typename T> class IntervalSet {
-  public:
-    using Map = std::map<T, T>;
-    using Iterator = Map::const_iterator;
-    using ReverseIterator = Map::const_reverse_iterator;
-
-    //! Create an empty interval set.
-    IntervalSet() = default;
-
-    IntervalSet(const IntervalSet &) = default;
-    IntervalSet(IntervalSet &&) noexcept = default;
-    auto operator=(const IntervalSet &) -> IntervalSet & = default;
-    auto operator=(IntervalSet &&) noexcept -> IntervalSet & = default;
-    ~IntervalSet() = default;
-
-    //! Iterator to the beginning of the set.
-    [[nodiscard]] auto begin() const -> Iterator { return map_.begin(); }
-
-    //! Iterator to the end of the set.
-    [[nodiscard]] auto end() const -> Iterator { return map_.end(); }
-
-    //! Iterator to the last element in the set.
-    [[nodiscard]] auto rbegin() const -> ReverseIterator { return map_.rbegin(); }
-
-    //! Iterator to pointing before the first element.
-    [[nodiscard]] auto rend() const -> ReverseIterator { return map_.rend(); }
-
-    //! Check if the set is empty.
-    [[nodiscard]] auto empty() const -> bool { return map_.empty(); }
-
-    //! Check if the set contains an interval.
-    [[nodiscard]] auto contains(T const &a, T const &b) const -> bool {
-        //           v
-        //   |-------|
-        // |---|  |---|  |---|
-        //               ^
-        auto it = map_.lower_bound(b);
-        if (it == map_.begin()) {
-            return false;
-        }
-        --it;
-        //   v       v
-        //   |-------|
-        // |-----------|
-        // ^           ^
-        return !(a < it->first) && !(it->second < b);
-    }
-
-    //! Check if the set intersects with an interval.
-    [[nodiscard]] auto intersects(T const &a, T const &b) const -> bool {
-        if (b <= a) {
-            return false;
-        }
-        //           v
-        //   |-------|
-        // |---|  |---|  |---|
-        //               ^
-        auto it = map_.lower_bound(b);
-        if (it == map_.begin()) {
-            return false;
-        }
-        --it;
-        //   v
-        //   |-------|
-        // ------------|
-        //             ^
-        return it->second > a;
-    }
-
-    //! Check if the set contains a value.
-    [[nodiscard]] auto contains(T const &a) const -> bool {
-        //           v
-        //   |-------|
-        // |---|  |---|  |---|
-        //               ^
-        auto it = map_.upper_bound(a);
-        if (it == map_.begin()) {
-            return false;
-        }
-        --it;
-        //   v       v
-        //   |-------|
-        // |-----------|
-        // ^           ^
-        return a < it->second;
-    }
-
-    //! Add an interval to the set.
-    void add(T a, T b) {
-        if (!(a < b)) {
-            return;
-        }
-        //           v
-        //   |-------|
-        // |---|  |---|  |---|
-        //               ^
-        auto it = map_.upper_bound(b);
-        while (it != map_.begin()) {
-            --it;
-            //       v
-            //       |-------|
-            // |---|            |---|
-            //     ^
-            if (it->second < a) {
-                break;
-            }
-            // Note: This can only apply in the first iteration.
-            //        v
-            // -------|
-            // -------------|
-            //              ^
-            if (b < it->second) {
-                b = std::move(it->second);
-            }
-            //    v
-            //    |-------|
-            // |-----|
-            // ^
-            if (it->first < a) {
-                it->second = std::move(b);
-                return;
-            }
-            // |-------|
-            //   |---|
-            it = map_.erase(it);
-        }
-        map_.emplace_hint(it, std::move(a), std::move(b));
-    }
-
-    //! Inplace union with given interval set.
-    void extend(IntervalSet const &other) {
-        for (auto &[x, y] : other) {
-            add(x, y);
-        }
-    }
-
-    //! Clear the set.
-    void clear() { map_.clear(); }
-
-    //! Enumerate the values in the interval.
-    //!
-    //! This shoud be used on types that behave like integers.
-    template <typename F> void enumerate(F f) {
-        for (const auto &[x, y] : map_) {
-            for (auto i = x; i < y; ++i) {
-                if (!f(i)) {
-                    return;
-                }
-            }
-        }
-    }
-
-  private:
-    std::map<T, T> map_;
-};
 
 //! Safely add a and b throwing an exception in case of overflow/underflow.
 template <typename Int> auto safe_add(Int a, Int b) -> Int {
@@ -388,4 +251,19 @@ template <typename Int> auto safe_inv(Int a) -> Int {
 
 } // namespace Clingcon
 
-#endif // CLINGCON_UTIL_H
+namespace math::wide_integer {
+
+using Clingcon::nsum_t;
+
+struct ndiv_t {
+    nsum_t quot{0};
+    nsum_t rem{0};
+};
+
+inline auto div(nsum_t a, nsum_t b) -> ndiv_t {
+    return {a / b, a % b};
+}
+
+} // namespace math::wide_integer
+
+#endif // CLINGCON_TYPES_H

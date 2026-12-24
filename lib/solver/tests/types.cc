@@ -22,85 +22,19 @@
 //
 // }}}
 
-#include "clingcon/util.hh"
-#include "clingcon/solver.hh"
-#include <algorithm>
-#include <cmath>
+#include "clingcon/types.hh"
+
 #include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <limits>
+#include <stdexcept>
 
 using namespace Clingcon;
 
 // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers)
 
-TEST_CASE("varstate", "[varstate]") { // NOLINT
-    auto n = 3;
-    VarState vs(0, -n, n);
-    for (val_t i = -n; i < n; ++i) {
-        vs.set_literal(i, i + n + 1);
-        int c = 0;
-        vs.with([&c, n](auto ib, auto ie, auto get_lit, auto get_val, auto inc) -> auto {
-            for (auto it = ib; it != ie; inc(it)) {
-                ++c;
-                REQUIRE(get_lit(it) == get_val(it) + n + 1);
-            }
-        });
-        REQUIRE(c == i + n + 1);
-        for (val_t j = -n; j <= n; ++j) {
-            if (j < n) {
-                REQUIRE(vs.has_literal(j) == (j <= i));
-            }
-            if (j <= i) {
-                REQUIRE(vs.get_literal(j) == j + n + 1);
-            }
-            // check lt
-            c = 0;
-            vs.with_lt(j,
-                       [&c, j, n](auto it, auto ie, const auto &get_lit, const auto &get_val, const auto &inc) -> auto {
-                           for (; it != ie; inc(it)) {
-                               ++c;
-                               REQUIRE(get_val(it) < j);
-                               REQUIRE(get_lit(it) == get_val(it) + n + 1);
-                           }
-                       });
-            REQUIRE(c == std::min(j + n, i + n + 1));
-            // check le
-            c = 0;
-            vs.with_le(j,
-                       [&c, j, n](auto it, auto ie, const auto &get_lit, const auto &get_val, const auto &inc) -> auto {
-                           for (; it != ie; inc(it)) {
-                               ++c;
-                               REQUIRE(get_val(it) <= j);
-                               REQUIRE(get_lit(it) == get_val(it) + n + 1);
-                           }
-                       });
-            REQUIRE(c == std::min(j + n + 1, i + n + 1));
-            // check gt
-            c = 0;
-            vs.with_gt(j,
-                       [&c, j, n](auto it, auto ie, const auto &get_lit, const auto &get_val, const auto &inc) -> auto {
-                           for (; it != ie; inc(it)) {
-                               ++c;
-                               REQUIRE(get_val(it) > j);
-                               REQUIRE(get_lit(it) == get_val(it) + n + 1);
-                           }
-                       });
-            REQUIRE(c == std::min(std::max(0, i - j), i + n + 1));
-            // check ge
-            c = 0;
-            vs.with_ge(j,
-                       [&c, j, n](auto it, auto ie, const auto &get_lit, const auto &get_val, const auto &inc) -> auto {
-                           for (; it != ie; inc(it)) {
-                               ++c;
-                               REQUIRE(get_val(it) >= j);
-                               REQUIRE(get_lit(it) == get_val(it) + n + 1);
-                           }
-                       });
-            REQUIRE(c == std::min(std::max(0, i - j + 1), i + n + 1));
-        }
-    }
-}
-
-TEST_CASE("util", "[util]") { // NOLINT
+TEST_CASE("types", "[util]") { // NOLINT
     SECTION("midpoint") {
         auto a = std::numeric_limits<int>::max();
         auto b = std::numeric_limits<int>::min();
@@ -127,58 +61,6 @@ TEST_CASE("util", "[util]") { // NOLINT
                 REQUIRE(ceildiv(n, m) == static_cast<int>(std::ceil(q)));
             }
         }
-    }
-
-    SECTION("interval-set") {
-        auto equal = [](IntervalSet<int> &a, std::initializer_list<std::pair<const int, int>> b) -> bool {
-            return std::ranges::equal(a, b);
-        };
-        IntervalSet<int> a;
-
-        REQUIRE(a.empty());
-        a.add(1, 2);
-        REQUIRE(equal(a, {{1, 2}}));
-        REQUIRE(!a.empty());
-        a.add(3, 4);
-        REQUIRE(equal(a, {{1, 2}, {3, 4}}));
-        a.add(2, 3);
-        REQUIRE(equal(a, {{1, 4}}));
-        a.add(0, 5);
-        REQUIRE(equal(a, {{0, 5}}));
-
-        IntervalSet<int> b;
-        b.add(2, 6);
-        b.add(7, 10);
-        a.extend(b);
-
-        a.clear();
-        a.add(1, 2);
-        a.add(3, 4);
-        a.add(5, 7);
-        std::vector<int> enu;
-        a.enumerate([&enu](int x) -> bool {
-            enu.emplace_back(x);
-            return true;
-        });
-        REQUIRE(enu == (std::vector<int>{1, 3, 5, 6}));
-
-        REQUIRE(!a.contains(0));
-        REQUIRE(a.contains(1));
-        REQUIRE(!a.contains(2));
-        REQUIRE(a.contains(3));
-        REQUIRE(!a.contains(4));
-        REQUIRE(a.contains(5));
-        REQUIRE(a.contains(6));
-        REQUIRE(!a.contains(7));
-
-        REQUIRE(a.contains(1, 2));
-        REQUIRE(a.contains(3, 4));
-        REQUIRE(a.contains(5, 6));
-        REQUIRE(a.contains(6, 7));
-        REQUIRE(a.contains(5, 7));
-        REQUIRE(!a.contains(0, 2));
-        REQUIRE(!a.contains(1, 3));
-        REQUIRE(!a.contains(0, 3));
     }
 
     SECTION("safe-int") {

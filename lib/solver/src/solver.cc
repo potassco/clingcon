@@ -23,7 +23,6 @@
 // }}}
 
 #include "clingcon/solver.hh"
-#include "clingcon/util.hh"
 
 #include <algorithm>
 #include <ranges>

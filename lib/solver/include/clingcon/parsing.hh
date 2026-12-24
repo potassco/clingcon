@@ -25,8 +25,8 @@
 #ifndef CLINGCON_PARSING_H
 #define CLINGCON_PARSING_H
 
-#include "clingcon/base.hh"
-#include "clingcon/util.hh"
+#include <clingcon/interval_set.hh>
+#include <clingcon/types.hh>
 
 #include <clingo/ast.hh>
 
