@@ -137,12 +137,19 @@ inline auto create_configs(val_t min_int = Clingcon::DEFAULT_MIN_INT, val_t max_
     };
 }
 
+//! Option to disable core-guided optimization.
+//!
+//! Note: With more than one thread, clasp can deadlock when committing a model
+//! with core-guided optimization, which is part of its default portfolio.
+//! Remove this once the problem is fixed in clasp.
+constexpr std::string_view OPT_STRATEGY = "--opt-strategy=bb";
+
 struct Fixture {
     Clingo::Library lib;
 
     auto solve(Config &config, std::string const &str) -> S {
 
-        Clingo::Control ctl{lib, {"100", "--opt-mode=optN", "-t8"}};
+        Clingo::Control ctl{lib, {"100", "--opt-mode=optN", "-t8", OPT_STRATEGY}};
         auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
         prp.config() = config;
         auto hnd = SolveEventHandler{prp};
@@ -268,7 +275,7 @@ struct Fixture {
     }
 
     auto solve_opt(Config const &config, std::string const &str, Clingo::PartList parts, bool null_enum) -> O {
-        std::vector<std::string_view> opts{"0", "-t8"};
+        std::vector<std::string_view> opts{"0", "-t8", OPT_STRATEGY};
         if (null_enum) {
             opts.emplace_back("--enum-mode=user");
         }
