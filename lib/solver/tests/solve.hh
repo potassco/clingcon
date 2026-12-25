@@ -150,6 +150,13 @@ inline auto create_configs(val_t min_int = Clingcon::DEFAULT_MIN_INT, val_t max_
 //! Remove this once the problem is fixed in clasp.
 constexpr std::string_view OPT_STRATEGY = "--opt-strategy=bb";
 
+//! Option to not share short clauses among threads via the implication graph.
+//!
+//! Note: With more than one thread, short clauses that should only hold in the
+//! current solve step can still be present in the next one. Use this option
+//! when solving more than once and remove it once the problem is fixed in clasp.
+constexpr std::string_view LEARN_EXPLICIT = "--learn-explicit";
+
 struct Fixture {
     Clingo::Library lib;
 
@@ -229,7 +236,7 @@ struct Fixture {
 
     auto solve_multi(Config const &config, std::string const &str, Clingo::PartList parts,
                      std::string_view threads = "-t8") -> S {
-        std::vector<std::string_view> opts{"0", threads};
+        std::vector<std::string_view> opts{"0", threads, LEARN_EXPLICIT};
         Clingo::Control ctl{lib, opts};
         auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
         prp.config() = config;
@@ -281,7 +288,7 @@ struct Fixture {
     }
 
     auto solve_opt(Config const &config, std::string const &str, Clingo::PartList parts, bool null_enum) -> O {
-        std::vector<std::string_view> opts{"0", "-t8", OPT_STRATEGY};
+        std::vector<std::string_view> opts{"0", "-t8", OPT_STRATEGY, LEARN_EXPLICIT};
         if (null_enum) {
             opts.emplace_back("--enum-mode=user");
         }

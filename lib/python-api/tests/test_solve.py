@@ -59,7 +59,9 @@ def test_exception():
     def solve(inject: bool) -> int:
         lib = Library()
         thy = Theory(lib, create_theory())
-        ctl = Control(lib, ["0", "-t4"])
+        # Note: The last option works around a clasp problem when solving more
+        # than once with threads (see LEARN_EXPLICIT in the solver tests).
+        ctl = Control(lib, ["0", "-t4", "--learn-explicit"])
         thy.register(ctl)
         thy.rewrite_string(lib, ctl, prg)
 

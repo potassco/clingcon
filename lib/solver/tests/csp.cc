@@ -614,7 +614,7 @@ TEST_CASE_METHOD(Fixture, "bisect costs", "[solving]") {
         "{ a }. &dom{ 0..1000 } = x. &dom{ 0..1000 } = y. &sum{ x } >= 137 :- a. &sum{ x } >= 137 :- not a. "
         "&sum{ x; y } >= 1000. &minimize{ x@2; y@1 }.";
     auto solve = [&](uint32_t steps, char const *threads, uint32_t effort = DEFAULT_BISECT_EFFORT) -> size_t {
-        auto ctl = Clingo::Control{lib, {"0", threads, OPT_STRATEGY, "--learn-explicit"}};
+        auto ctl = Clingo::Control{lib, {"0", threads, OPT_STRATEGY, LEARN_EXPLICIT}};
         auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
         prp.config() = make_config(0, 0, 0, 0, 0, 0, 1000, true, false, false);
         prp.config().set_bisect_minimize(steps);
@@ -688,7 +688,7 @@ TEST_CASE_METHOD(Fixture, "priorities multi-shot", "[solving]") {
     for (auto [translate, separate] : {std::pair{0U, false}, {0U, true}, {1000U, false}}) {
         for (auto const *threads : {"-t1", "-t4"}) {
             CAPTURE(translate, separate, threads);
-            auto ctl = Clingo::Control{lib, {"0", threads, OPT_STRATEGY}};
+            auto ctl = Clingo::Control{lib, {"0", threads, OPT_STRATEGY, LEARN_EXPLICIT}};
             auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
             prp.config() = make_config(0, 0, 0, 0, translate, 0, 5, true, false, false);
             prp.config().separate_levels = separate;
