@@ -27,6 +27,7 @@
 
 #include <clingcon/clause_creator.hh>
 #include <clingcon/config.hh>
+#include <clingcon/statistics.hh>
 #include <clingcon/types.hh>
 
 #include <atomic>
@@ -128,6 +129,16 @@ class SharedBound {
     //! Check if the target for the given level and step has been given up.
     [[nodiscard]] auto given_up(size_t level, size_t step) const -> bool;
 
+    //! Mark the target for the given level and step as refuted.
+    //!
+    //! This just affects the statistics.
+    void refuted(size_t level, size_t step);
+
+    //! Get the statistics about targets and reset them.
+    //!
+    //! The number of available targets is not set.
+    auto take_statistics() -> TargetStatistics;
+
     //! Get the largest cost that improves on the given level.
     [[nodiscard]] static auto improving_cost(CostVec const &bound, size_t level) -> sum_t {
         // Note: The bound of the last level is already smaller than its cost.
@@ -141,6 +152,7 @@ class SharedBound {
         struct Step {
             sum_t target{std::numeric_limits<sum_t>::max()};
             bool given_up{false};
+            bool refuted{false};
         };
         std::vector<Step> steps;
         TargetSelector selector;
@@ -151,6 +163,7 @@ class SharedBound {
     uint64_t min_effort_{DEFAULT_BISECT_EFFORT};
     CostVec bound_;
     std::vector<Targets> targets_;
+    TargetStatistics stats_;
 };
 
 //! The progress when optimizing levels one after the other.
@@ -230,6 +243,9 @@ class LevelGuards {
 
     //! Check if there are no guards.
     [[nodiscard]] auto empty() const -> bool { return levels_.empty(); }
+
+    //! Get the number of guards to bisect costs.
+    [[nodiscard]] auto num_bisect() const -> size_t;
 
     //! Get the literal of the current guard or 0 if there is none.
     [[nodiscard]] auto literal(MinimizeProgress const &progress) const -> lit_t;

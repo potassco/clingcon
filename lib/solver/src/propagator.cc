@@ -306,6 +306,10 @@ void Propagator::on_model(Clingo::Model &model) {
 }
 
 void Propagator::on_statistics(Clingo::Stats step, Clingo::Stats accu) {
+    stats_step_.targets = minimize_bound_.take_statistics();
+    if (minimize_ != nullptr) {
+        stats_step_.targets.available = minimize_->guards().num_bisect();
+    }
     stats_accu_.accu(stats_step_);
     add_statistics_(step, stats_step_);
     add_statistics_(accu, stats_accu_);
@@ -324,6 +328,14 @@ void Propagator::add_statistics_(Clingo::Stats root, Statistics &stats) {
         for (size_t i = 0; i != stats.cost.size(); ++i) {
             costs.ensure(i, StatsType::value) = static_cast<double>(stats.cost[i]);
         }
+    }
+
+    if (stats.targets.available > 0) {
+        auto targets = clingcon.insert("Targets", StatsType::map).map();
+        targets.insert("Available", StatsType::value) = static_cast<double>(stats.targets.available);
+        targets.insert("Reached", StatsType::value) = static_cast<double>(stats.targets.reached);
+        targets.insert("Refuted", StatsType::value) = static_cast<double>(stats.targets.refuted);
+        targets.insert("Given up", StatsType::value) = static_cast<double>(stats.targets.given_up);
     }
 
     auto init_time = clingcon.insert("Init time in seconds", StatsType::map).map();

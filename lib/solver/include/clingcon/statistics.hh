@@ -86,6 +86,25 @@ struct SolverStatistics {
     uint64_t literals{0};
 };
 
+//! Statistics about the targets to bisect costs.
+//!
+//! Targets that are refuted or given up are replaced by the next available one.
+//! There is no bisection anymore if there are none left.
+struct TargetStatistics {
+    //! Accumulate statistics in `stats`.
+    void accu(TargetStatistics const &stats) {
+        available += stats.available;
+        reached += stats.reached;
+        refuted += stats.refuted;
+        given_up += stats.given_up;
+    }
+
+    uint64_t available{0}; //!< number of targets that can be refuted or given up
+    uint64_t reached{0};   //!< number of times a target has been reached
+    uint64_t refuted{0};   //!< number of refuted targets
+    uint64_t given_up{0};  //!< number of targets given up
+};
+
 //! Propagator specific statistics.
 struct Statistics {
     //! Reset all statistics to their starting values.
@@ -103,6 +122,7 @@ struct Statistics {
         translate_wcs = 0;
         translate_literals = 0;
         cost.clear();
+        targets = {};
         for (auto &s : solver_statistics) {
             s.reset();
         }
@@ -123,6 +143,7 @@ struct Statistics {
         translate_wcs += stat.translate_wcs;
         translate_literals += stat.translate_literals;
         cost = stat.cost;
+        targets.accu(stat.targets);
 
         auto it = solver_statistics.before_begin();
         for (auto &solver_stat : stat.solver_statistics) {
@@ -161,6 +182,7 @@ struct Statistics {
     uint64_t translate_wcs = 0;
     uint64_t translate_literals = 0;
     CostVec cost;
+    TargetStatistics targets;
     std::forward_list<SolverStatistics> solver_statistics;
 };
 
