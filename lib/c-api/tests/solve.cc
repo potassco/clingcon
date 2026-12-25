@@ -231,6 +231,34 @@ TEST_CASE_METHOD(Fixture, "solving base", "[clingo]") { // NOLINT
     REQUIRE(result == (RV{{{{sym_a, 5}, {sym_b, 2}}, {sym_a}}}));
 }
 
+TEST_CASE("enum mode warning", "[clingo]") {
+    // prepare twice and return the number of warnings
+    auto warnings = [](Clingo::StringList options, std::string_view program) -> int {
+        auto num = 0;
+        auto lib = Clingo::Library{};
+        auto theory = Clingo::Theory{lib, clingcon_create};
+        auto logger = Clingo::Logger{[&num](Clingo::Message const &msg) -> void {
+            if (msg.code == Clingo::MessageCode::warn &&
+                msg.text.find("--enum-mode=record") != std::string_view::npos) {
+                ++num;
+            }
+        }};
+        auto ctl = Clingo::Control{lib, options, &logger};
+        theory.register_theory(ctl);
+        theory.rewrite(lib, ctl, program);
+        ctl.ground();
+        theory.prepare(ctl);
+        theory.prepare(ctl);
+        return num;
+    };
+    REQUIRE(warnings({"0", "--enum-mode=record"}, "&dom { 0..3 } = x.") == 1);
+    REQUIRE(warnings({"--enum-mode=record"}, "&minimize { x }.") == 1);
+    REQUIRE(warnings({"1", "--enum-mode=record"}, "&dom { 0..3 } = x.") == 0);
+    REQUIRE(warnings({"--enum-mode=record"}, "&dom { 0..3 } = x.") == 0);
+    REQUIRE(warnings({"0", "--enum-mode=bt"}, "&dom { 0..3 } = x.") == 0);
+    REQUIRE(warnings({"0"}, "&dom { 0..3 } = x.") == 0);
+}
+
 TEST_CASE_METHOD(Fixture, "solving not_equal", "[clingo]") {
     theory.rewrite(lib, ctl, "&dom { 5..6 } = b. { a }. &diff { b - 0 } != 5 :- not a.\n");
     ctl.ground();

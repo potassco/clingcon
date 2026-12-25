@@ -658,7 +658,8 @@ struct clingcon_theory {
 
     static auto prepare(void *self, clingo_control_t *control) -> bool {
         CLINGO_TRY {
-            if (auto *theory = static_cast<clingcon_theory *>(self); !theory->initialized) {
+            auto *theory = static_cast<clingcon_theory *>(self);
+            if (!theory->initialized) {
                 static constexpr clingo_propagator_t propagator = {
                     init, nullptr, propagate, undo, check, nullptr, nullptr,
                 };
@@ -681,8 +682,23 @@ struct clingcon_theory {
                     }
                 }
             }
+            theory->warn_record(ctl);
         }
         CLINGO_CATCH;
+    }
+
+    //! Warn if solutions are enumerated by recording them.
+    //!
+    //! Note: The nogoods clasp adds for solutions do not contain literals
+    //! introduced during search. Hence, they also exclude other solutions.
+    //! Remove this once the problem is fixed in clasp.
+    void warn_record(Clingo::Control &ctl) {
+        auto cnf = ctl.config()["solve"];
+        if (!warned_record && cnf["enum_mode"].value() == "record" && cnf["models"].value() != "1" &&
+            cnf["models"].value() != "-1") {
+            ctl.logger().log(Clingo::MessageCode::warn, "solutions and optima might be missed with --enum-mode=record");
+            warned_record = true;
+        }
     }
 
     static void destroy(void *self) {
@@ -824,6 +840,7 @@ struct clingcon_theory {
     RewriteState rewrite_state;
     bool shift_constraints{true};
     bool initialized{false};
+    bool warned_record{false};
 };
 
 } // namespace
