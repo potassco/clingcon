@@ -551,6 +551,11 @@ auto desc_levels() {
                   flag_str(DEFAULT_SEPARATE_LEVELS), "]");
 }
 
+auto desc_sign_opt() {
+    return format("Prefer values with small costs for variables in objectives [", flag_str(DEFAULT_SIGN_MINIMIZE),
+                  "]\n      Note: takes precedence over --sign-value");
+}
+
 auto desc_solution() {
     return format("Verify solutions [", flag_str(DEFAULT_CHECK_SOLUTION), "]");
 }
@@ -637,6 +642,7 @@ struct clingcon_theory {
             cnf.add("clingcon.check_state", desc_state(), ConfigBool{theory_cfg.check_state});
             cnf.add("clingcon.order_heuristic", ConfigHeuristic::desc(), ConfigHeuristic{theory_cfg});
             cnf.add("clingcon.sign_value", ConfigSign::desc(), ConfigSign{theory_cfg});
+            cnf.add("clingcon.sign_opt", desc_sign_opt(), ConfigBool{theory_cfg.sign_minimize});
             cnf.add("clingcon.refine_reasons", ConfigReason::desc(), ConfigReason{theory_cfg});
             cnf.add("clingcon.refine_introduce", ConfigIntroduce::desc(), ConfigIntroduce{theory_cfg});
             cnf.add("clingcon.propagate_chain", ConfigChain::desc(), ConfigChain{theory_cfg});
@@ -753,6 +759,7 @@ struct clingcon_theory {
             opts.add(group, "bisect-opt", ConfigBisect::desc(), parser<ConfigBisect>(config), false, "<n>");
             opts.add(group, "order-heuristic", ConfigHeuristic::desc(), parser_thread<ConfigHeuristic>(config), true);
             opts.add(group, "sign-value", ConfigSign::desc(), parser_thread<ConfigSign>(config), true);
+            opts.add_flag(group, "sign-opt", desc_sign_opt(), config.sign_minimize);
             opts.add(group, "refine-reasons", ConfigReason::desc(), parser_thread<ConfigReason>(config), true);
             opts.add(group, "refine-introduce", ConfigIntroduce::desc(), parser_thread<ConfigIntroduce>(config), true);
             opts.add(group, "propagate-chain", ConfigChain::desc(), parser_thread<ConfigChain>(config), true);

@@ -166,6 +166,20 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
         return propagator_.add_cond_var(var, lit);
     }
 
+    //! Prefer values with small costs for variables in the added objectives.
+    //!
+    //! Note: Variables on multiple levels follow the one with the highest
+    //! priority.
+    void prefer_small_costs() {
+        for (auto const &[priority, elems] : minimize_elems_) {
+            for (auto [co, var] : elems) {
+                if (var != INVALID_VAR && co != 0) {
+                    propagator_.prefer(var, co > 0);
+                }
+            }
+        }
+    }
+
     //! Prepare the minimize constraint.
     auto prepare_minimize() -> UniqueMinimizeConstraint {
         // copy values of old minimize constraint
@@ -393,6 +407,10 @@ auto Propagator::add_simple(AbstractClauseCreator &cc, lit_t clit, val_t co, var
     return master_().add_simple(cc, clit, co, var, rhs, strict);
 }
 
+void Propagator::prefer(var_t var, bool small) {
+    master_().prefer(var, small);
+}
+
 void Propagator::add_constraint_(UniqueConstraint constraint) {
     constraints_.emplace_back(std::move(constraint));
 }
@@ -423,6 +441,10 @@ void Propagator::do_init(Clingo::Assignment assignment, Clingo::PropagateInit in
     ConstraintBuilder builder{*this, cc, std::move(minimize)};
     if (!parse(lib_, builder, init.base().theory())) {
         return;
+    }
+
+    if (config_.sign_minimize) {
+        builder.prefer_small_costs();
     }
 
     // get the master solver and make sure it stays valid

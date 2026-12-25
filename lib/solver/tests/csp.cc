@@ -564,12 +564,40 @@ TEST_CASE_METHOD(Fixture, "priorities", "[solving]") {
                   "&minimize{ 300000000*x@3; 300000000*y@2; 300000000*z@1 }.") == S({"x=0 y=2 z=3"}));
 }
 
+TEST_CASE_METHOD(Fixture, "prefer small costs", "[solving]") {
+    // return the first solution
+    auto solve = [this](std::string const &str, bool sign_minimize) -> std::string {
+        auto ctl = Clingo::Control{lib, {"1", "--rand-freq=0"}};
+        auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
+        prp.config() = make_config(0, 0, 0, 0, 0, -9, 9, true, false, false);
+        prp.config().sign_minimize = sign_minimize;
+        ctl.parse_string(THEORY);
+        auto prg = Clingo::AST::Program{lib};
+        auto state = RewriteState{};
+        Clingo::AST::parse(lib, str, [&](auto const &stm) -> auto {
+            transform(lib, stm, state, [&](Clingo::AST::Node const &stm) -> auto { prg.add(stm); }, true);
+        });
+        ctl.join(prg);
+        ctl.ground();
+        auto hnd = SolveEventHandler{prp};
+        REQUIRE(ctl.solve({}, std::ref(hnd)).satisfiable());
+        return hnd.models.at(0);
+    };
+    std::string const base = "&dom{ -9..9 } = x. &dom{ -9..9 } = y. ";
+    REQUIRE(solve(base + "&minimize{ x; -2*y }.", false) == "x=0 y=0");
+    REQUIRE(solve(base + "&minimize{ x; -2*y }.", true) == "x=-9 y=9");
+    REQUIRE(solve(base + "&maximize{ x }.", true) == "x=9 y=0");
+    // the highest priority counts
+    REQUIRE(solve(base + "&minimize{ x@1; y@1; -1*x@2 }.", true) == "x=9 y=-9");
+}
+
 TEST_CASE_METHOD(Fixture, "separate levels", "[solving]") {
     auto ctl = Clingo::Control{lib, {"0", "--rand-freq=0"}};
     auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
     prp.config() = make_config(0, 0, 0, 0, 0, 0, 9, true, false, false);
     prp.config().separate_levels = true;
     // start with large values
+    prp.config().sign_minimize = false;
     prp.config().set_sign_value(10);
     ctl.parse_string(THEORY);
     auto prg = Clingo::AST::Program{lib};
@@ -620,6 +648,7 @@ TEST_CASE_METHOD(Fixture, "bisect costs", "[solving]") {
         prp.config().set_bisect_minimize(steps);
         prp.config().set_bisect_effort(effort);
         // start with large values
+        prp.config().sign_minimize = false;
         prp.config().set_sign_value(1001);
         ctl.parse_string(THEORY);
         auto prg = Clingo::AST::Program{lib};

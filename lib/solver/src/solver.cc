@@ -303,6 +303,7 @@ void Solver::copy_state(Solver const &master) {
 
     // copy var states and lookups
     var2vs_ = master.var2vs_;
+    preferences_ = master.preferences_;
     factmap_ = master.factmap_;
     litmap_ = master.litmap_;
 
@@ -371,6 +372,15 @@ void Solver::litmap_add_(VarState &vs, val_t val, lit_t lit) {
     litmap_[offset] = LitmapEntry{lit, vs.var(), val, ps.first, ps.second};
 }
 
+void Solver::prefer(var_t var, bool small) {
+    if (var >= preferences_.size()) {
+        preferences_.resize(var + 1, Preference::None);
+    }
+    if (preferences_[var] == Preference::None) {
+        preferences_[var] = small ? Preference::Small : Preference::Large;
+    }
+}
+
 auto Solver::get_literal(AbstractClauseCreator &cc, VarState &vs, val_t value) -> lit_t {
     if (value < vs.min_bound()) {
         return -TRUE_LIT;
@@ -384,8 +394,9 @@ auto Solver::get_literal(AbstractClauseCreator &cc, VarState &vs, val_t value) -
         // Note: By default clasp's heuristic makes literals false. By flipping
         // the literal for non-negative values, assignments close to zero are
         // preferred. This way, we might get solutions with small numbers
-        // first.
-        if (value >= config().sign_value()) {
+        // first. Variables in objectives instead prefer values with small costs.
+        auto preference = vs.var() < preferences_.size() ? preferences_[vs.var()] : Preference::None;
+        if (preference == Preference::None ? value >= config().sign_value() : preference == Preference::Small) {
             lit = -lit;
         }
         litmap_add_(vs, value, lit);

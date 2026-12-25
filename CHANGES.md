@@ -15,6 +15,7 @@
 - add support for priorities in objectives, as in `&minimize { x@2; y@1 }`
 - add option `--separate-levels` to optimize the priorities of an objective one after the other
 - add option `--bisect-opt` to bisect the costs of objectives
+- prefer values with small costs for variables in objectives (`--sign-opt`)
 - select `--enum-mode=user` in the `clingcon` application when optimizing, which often speeds up the search
 - report costs in the statistics as array `Costs` with one value per priority (replaces `Cost`)
 - translate small objectives by default (`--translate-opt=10000`); their costs are printed as `Optimization` instead of `Cost`

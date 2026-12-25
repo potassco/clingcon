@@ -455,10 +455,10 @@ TEST_CASE_METHOD(Fixture, "configuration values", "[clingo]") {
         cfg[key] = value;
         REQUIRE(cfg[key].value() == expected);
     };
-    for (auto const *key :
-         {"clingcon.shift_constraints", "clingcon.sort_constraints", "clingcon.literals_only",
-          "clingcon.add_order_clauses", "clingcon.check_solution", "clingcon.check_state", "clingcon.refine_reasons",
-          "clingcon.refine_introduce", "clingcon.propagate_chain", "clingcon.split_all", "clingcon.separate_levels"}) {
+    for (auto const *key : {"clingcon.shift_constraints", "clingcon.sort_constraints", "clingcon.literals_only",
+                            "clingcon.add_order_clauses", "clingcon.check_solution", "clingcon.check_state",
+                            "clingcon.refine_reasons", "clingcon.refine_introduce", "clingcon.propagate_chain",
+                            "clingcon.split_all", "clingcon.separate_levels", "clingcon.sign_opt"}) {
         check(key, "no", "no");
         check(key, "yes", "yes");
     }

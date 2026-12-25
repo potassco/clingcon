@@ -62,6 +62,7 @@ constexpr uint32_t DEFAULT_TRANSLATE_MINIMIZE{10000};
 constexpr uint32_t DEFAULT_BISECT_MINIMIZE{0};
 constexpr uint32_t DEFAULT_BISECT_EFFORT{1000};
 constexpr bool DEFAULT_SEPARATE_LEVELS{false};
+constexpr bool DEFAULT_SIGN_MINIMIZE{true};
 constexpr bool DEFAULT_CHECK_SOLUTION{true};
 constexpr bool DEFAULT_CHECK_STATE{false};
 constexpr bool DEFAULT_ADD_ORDER_CLAUSES{false};
@@ -126,6 +127,8 @@ class Config {
     bool literals_only{DEFAULT_LITERALS_ONLY};
     bool add_order_clauses{DEFAULT_ADD_ORDER_CLAUSES};
     bool separate_levels{DEFAULT_SEPARATE_LEVELS};
+    //! Prefer small costs when choosing the signs of order literals.
+    bool sign_minimize{DEFAULT_SIGN_MINIMIZE};
     bool check_solution{DEFAULT_CHECK_SOLUTION};
     bool check_state{DEFAULT_CHECK_STATE};
     // NOLINTEND(cppcoreguidelines-non-private-member-variables-in-classes)

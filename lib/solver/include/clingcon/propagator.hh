@@ -93,6 +93,9 @@ class Propagator final : public Clingo::Heuristic {
     //! Show variables with the given signature.
     void show_signature(std::string_view name, size_t arity);
 
+    //! Prefer small or large values for the given variable.
+    void prefer(var_t var, bool small);
+
     //! Add a domain for the given variable.
     [[nodiscard]] auto add_dom(AbstractClauseCreator &cc, lit_t lit, var_t var, IntervalSet<val_t> const &domain)
         -> bool;

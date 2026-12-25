@@ -532,6 +532,12 @@ class Solver {
     //! for the given value.
     [[nodiscard]] auto get_literal(AbstractClauseCreator &cc, VarState &vs, val_t value) -> lit_t;
 
+    //! Prefer small or large values for the given variable.
+    //!
+    //! This overrides the configured sign value for order literals introduced
+    //! from now on. The first preference for a variable is kept.
+    void prefer(var_t var, bool small);
+
     //! This function is an extended version of Solver::get_literal that can
     //! assign a fact literal if the value did not have a literal before.
     [[nodiscard]] auto update_literal(AbstractClauseCreator &cc, VarState &vs, val_t value, TruthValue truth) -> lit_t;
@@ -762,12 +768,19 @@ class Solver {
     //! Helper to add an element to the litmap_ making sure to resize the container.
     void litmap_add_(VarState &vs, val_t val, lit_t lit);
 
+    //! The preferred values of a variable.
+    enum class Preference : uint8_t { None, Small, Large };
+
     //! Solver configuration.
     SolverConfig config_;
     //! Solver statistics;
     SolverStatistics &stats_; // NOLINT
     //! Vector of all VarState objects.
     std::vector<VarState> var2vs_;
+    //! Vector mapping variables to their preferred values.
+    //!
+    //! Variables without a preference might not be contained.
+    std::vector<Preference> preferences_;
     //! Vector for per decision level state.
     std::vector<Level> levels_;
     //! Vector mapping solver variables to order literals.
