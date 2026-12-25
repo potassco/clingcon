@@ -505,34 +505,37 @@ auto rewrite_elements(Clingo::Library const &lib, Clingo::AST::Node const &atom,
     });
 }
 
-//! Tag sum-like head and body atoms and rewrite the elements of theory atoms
-//! to obtain multiset semantics.
+//! Tag sum-like theory atoms and rewrite the elements of theory atoms to
+//! obtain multiset semantics.
+template <Clingo::AST::NodeType T>
+auto rewrite_atom(Clingo::Library const &lib, Clingo::AST::Node const &atom, RewriteState &state)
+    -> std::optional<Clingo::AST::Node> {
+    auto term = atom.node(Clingo::AST::Attribute::name);
+    if (!match_constant(term, "sum", "nsum", "diff", "distinct", "disjoint", "minimize", "maximize")) {
+        return std::nullopt;
+    }
+    auto directive = std::optional<size_t>{};
+    if (match_constant(term, "minimize", "maximize")) {
+        directive = state.directives++;
+    }
+    auto res = rewrite_elements<T>(lib, atom, directive, state.params);
+    if (match_constant(term, "sum", "nsum", "diff")) {
+        res = res.template update<T>(lib, Update<T>{lib, term});
+    }
+    return res;
+}
+
+//! Rewrite all theory atoms in head and body.
 auto rewrite_theory(Clingo::Library const &lib, Clingo::AST::Node const &ast, RewriteState &state)
     -> std::optional<Clingo::AST::Node> {
     using namespace Clingo::AST;
     using T = NodeType;
-    using A = Attribute;
-    auto transform = [&]<T N>(Clingo::AST::Node const &ast) -> std::optional<Node> {
-        auto term = ast.node(A::name);
-        if (match_constant(term, "sum", "nsum", "diff", "distinct", "disjoint", "minimize", "maximize")) {
-            auto directive = std::optional<size_t>{};
-            if (match_constant(term, "minimize", "maximize")) {
-                directive = state.directives++;
-            }
-            auto res = rewrite_elements<N>(lib, ast, directive, state.params);
-            if (match_constant(term, "sum", "nsum", "diff")) {
-                res = res.template update<N>(lib, Update<N>{lib, term});
-            }
-            return res;
-        }
-        return std::nullopt;
-    };
     Transformer trans = [&](Clingo::AST::Node const &ast) -> std::optional<Node> {
         if (ast.type() == T::body_theory_atom) {
-            return transform.template operator()<T::body_theory_atom>(ast);
+            return rewrite_atom<T::body_theory_atom>(lib, ast, state);
         }
         if (ast.type() == T::head_theory_atom) {
-            return transform.template operator()<T::head_theory_atom>(ast);
+            return rewrite_atom<T::head_theory_atom>(lib, ast, state);
         }
         return ast.accept(lib, trans);
     };
