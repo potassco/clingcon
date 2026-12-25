@@ -596,6 +596,7 @@ inline auto unquote(std::string_view str) -> std::string {
 }
 
 auto evaluate(Clingo::Library const &lib, Clingo::TheoryTerm const &term) -> Clingo::Symbol {
+    check_syntax(!match(term, "@", 2), "Invalid Syntax: unexpected operator @");
     if (term.type() == Clingo::TheoryTermType::symbol) {
         auto name = term.name();
         if (!name.empty() && name.front() == '"' && name.back() == '"') {
@@ -848,6 +849,58 @@ void parse_constraint_elem(Clingo::Library const &lib, AbstractConstraintBuilder
     }
 }
 
+// Parses the given term of a theory element adding terms to the given vector.
+//
+// If the element has a condition, then variables are replaced by auxiliary
+// ones that are zero if the condition is false.
+[[nodiscard]] auto parse_conditional_elem(Clingo::Library const &lib, AbstractConstraintBuilder &builder,
+                                          Clingo::TheoryElement const &element, Clingo::TheoryTerm const &term,
+                                          CoVarVec &res) -> bool {
+    auto cond_id = element.condition_id();
+    auto cond_lit = builder.solver_literal(cond_id);
+    auto truth = builder.value(cond_lit);
+    if (truth == false) {
+        return true;
+    }
+    auto n = res.size();
+    parse_constraint_elem<CoVarVec>(lib, builder, term, res);
+    if (truth == true) {
+        return true;
+    }
+    assert(cond_id.has_value());
+    for (auto &[co, var] : std::span(res).subspan(n)) {
+        auto [aux, is_new] = builder.add_cond_var(var, cond_lit);
+        if (is_new) {
+            if (var == INVALID_VAR) {
+                // cond_lit -> aux = 1
+                if (!builder.add_constraint(cond_lit, {{1, aux}}, 1, false)) {
+                    return false;
+                }
+                if (!builder.add_constraint(cond_lit, {{-1, aux}}, -1, false)) {
+                    return false;
+                }
+            } else {
+                // cond_lit -> aux = var
+                if (!builder.add_constraint(cond_lit, {{1, aux}, {-1, var}}, 0, false)) {
+                    return false;
+                }
+                if (!builder.add_constraint(cond_lit, {{-1, aux}, {1, var}}, 0, false)) {
+                    return false;
+                }
+            }
+            // -cond_lit -> aux = 0
+            if (!builder.add_constraint(-cond_lit, {{1, aux}}, 0, false)) {
+                return false;
+            }
+            if (!builder.add_constraint(-cond_lit, {{-1, aux}}, 0, false)) {
+                return false;
+            }
+        }
+        var = aux;
+    }
+    return true;
+}
+
 template <class TermVec, bool is_sum = true>
 [[nodiscard]] auto parse_constraint_elems(Clingo::Library const &lib, AbstractConstraintBuilder &builder,
                                           std::span<Clingo::TheoryElement const> elements,
@@ -857,45 +910,8 @@ template <class TermVec, bool is_sum = true>
         for (auto const &element : elements) {
             auto tuple = element.tuple();
             check_syntax(!tuple.empty(), "Invalid Syntax: invalid sum constraint");
-            auto cond_id = element.condition_id();
-            auto cond_lit = builder.solver_literal(cond_id);
-            auto truth = builder.value(cond_lit);
-            if (truth == true) {
-                parse_constraint_elem<TermVec, is_sum>(lib, builder, tuple.front(), res);
-            } else if (truth == std::nullopt) {
-                assert(cond_id.has_value());
-                auto n = res.size();
-                parse_constraint_elem<CoVarVec, true>(lib, builder, tuple.front(), res);
-                for (auto &[co, var] : std::span(res).subspan(n)) {
-                    auto [aux, is_new] = builder.add_cond_var(var, cond_lit);
-                    if (is_new) {
-                        if (var == INVALID_VAR) {
-                            // cond_lit -> aux = 1
-                            if (!builder.add_constraint(cond_lit, {{1, aux}}, 1, false)) {
-                                return false;
-                            }
-                            if (!builder.add_constraint(cond_lit, {{-1, aux}}, -1, false)) {
-                                return false;
-                            }
-                        } else {
-                            // cond_lit -> aux = var
-                            if (!builder.add_constraint(cond_lit, {{1, aux}, {-1, var}}, 0, false)) {
-                                return false;
-                            }
-                            if (!builder.add_constraint(cond_lit, {{-1, aux}, {1, var}}, 0, false)) {
-                                return false;
-                            }
-                        }
-                        // -cond_lit -> aux = 0
-                        if (!builder.add_constraint(-cond_lit, {{1, aux}}, 0, false)) {
-                            return false;
-                        }
-                        if (!builder.add_constraint(-cond_lit, {{-1, aux}}, 0, false)) {
-                            return false;
-                        }
-                    }
-                    var = aux;
-                }
+            if (!parse_conditional_elem(lib, builder, element, tuple.front(), res)) {
+                return false;
             }
         }
     } else {
@@ -1077,14 +1093,31 @@ template <class TermVec, bool is_sum = true>
 }
 
 // Parses minimize and maximize directives.
+//
+// Elements can have the form `term@priority`. The default priority is zero.
 [[nodiscard]] auto parse_objective(Clingo::Library const &lib, AbstractConstraintBuilder &builder,
                                    Clingo::TheoryAtom const &atom, int factor) -> bool {
     CoVarVec elems;
-    if (!parse_constraint_elems<CoVarVec>(lib, builder, atom.elements(), nullptr, elems)) {
-        return false;
-    }
-    for (auto &[co, var] : elems) {
-        builder.add_minimize(safe_mul(factor, co), var);
+    for (auto const &element : atom.elements()) {
+        auto tuple = element.tuple();
+        check_syntax(!tuple.empty(), "Invalid Syntax: invalid objective");
+        auto term = tuple.front();
+        auto priority = 0;
+        if (match(term, "@", 2)) {
+            auto args = term.arguments();
+            auto value = evaluate(lib, args.back());
+            check_syntax(value.type() == Clingo::SymbolType::number,
+                         "Invalid Syntax: priorities in objectives must be integers");
+            priority = value.number();
+            term = args.front();
+        }
+        elems.clear();
+        if (!parse_conditional_elem(lib, builder, element, term, elems)) {
+            return false;
+        }
+        for (auto &[co, var] : elems) {
+            builder.add_minimize(safe_mul(factor, co), var, priority);
+        }
     }
     return true;
 }

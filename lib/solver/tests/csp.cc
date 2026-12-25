@@ -539,6 +539,84 @@ TEST_CASE_METHOD(Fixture, "statistics", "[solving]") {
     REQUIRE(count("unsat") == std::pair{0.0, 1.0});
 }
 
+TEST_CASE_METHOD(Fixture, "priorities", "[solving]") {
+    // Note: The fixture compares translated and untranslated objectives.
+    std::string const base = "&dom{0..5} = x. &dom{0..5} = y. &sum{ x; y } >= 4. ";
+    REQUIRE(solve(base + "&minimize{ x@2; y@1 }.") == S({"x=0 y=4"}));
+    REQUIRE(solve(base + "&minimize{ x@1; y@2 }.") == S({"x=4 y=0"}));
+    REQUIRE(solve(base + "&maximize{ x@2 }. &minimize{ y@1 }.") == S({"x=5 y=0"}));
+    // levels can be negative and there can be levels without variables
+    REQUIRE(solve(base + "&minimize{ x@ -1; y@ -2; 3@1 }.") == S({"x=0 y=4"}));
+    // variables can occur on several levels
+    REQUIRE(solve(base + "&minimize{ x@3; y@3; x@2; -1*y@1 }.") == S({"x=0 y=4"}));
+    REQUIRE(solve(base + "&minimize{ x@3; y@3; -1*x@2; y@1 }.") == S({"x=4 y=0"}));
+    // all optimal solutions are found if a level does not decide between them
+    REQUIRE(solve(base + "&dom{0..1} = z. &minimize{ x@3; y@1 }.") == S({"x=0 y=4 z=0", "x=0 y=4 z=1"}));
+    REQUIRE(solve(base + "&minimize{ x@1; y@1 }.") == S({"x=0 y=4", "x=1 y=3", "x=2 y=2", "x=3 y=1", "x=4 y=0"}));
+    // conditions
+    REQUIRE(solve(base + "{a}. &minimize{ x@2 : a; 1@1 : not a; y@0 }.") == S({"a x=0 y=4"}));
+    REQUIRE(solve(base + "{a}. &minimize{ x@1 : a; 1@2 : a; y@0 }.") == S({"x=4 y=0", "x=5 y=0"}));
+    // the values of the first level would leave no room for the others if the
+    // levels were combined into one sum
+    REQUIRE(solve("&dom{0..3} = x. &dom{0..3} = y. &dom{0..3} = z. &sum{ x; y; z } >= 5. "
+                  "&minimize{ 300000000*x@3; 300000000*y@2; 300000000*z@1 }.") == S({"x=0 y=2 z=3"}));
+}
+
+TEST_CASE_METHOD(Fixture, "priorities multi-shot", "[solving]") {
+    for (uint32_t translate : {0, 1000}) {
+        for (auto const *threads : {"-t1", "-t4"}) {
+            CAPTURE(translate, threads);
+            auto ctl = Clingo::Control{lib, {"0", threads, OPT_STRATEGY}};
+            auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
+            prp.config() = make_config(0, 0, 0, 0, translate, 0, 5, true, false, false);
+            ctl.parse_string(THEORY);
+
+            auto prg = Clingo::AST::Program{lib};
+            auto state = RewriteState{};
+            auto const *str = "&sum{ x; y; z } >= 7. &minimize{ x@2 }. "
+                              "#program low. &minimize{ y@1 }. "
+                              "#program high. &minimize{ y@3 }. "
+                              "#program extend. &minimize{ -2*x@2; 7@2 }. "
+                              "#program same.";
+            Clingo::AST::parse(lib, str, [&](auto const &stm) -> auto {
+                transform(lib, stm, state, [&](Clingo::AST::Node const &stm) -> auto { prg.add(stm); }, true);
+            });
+            ctl.join(prg);
+
+            // solve and return the costs of the last model
+            auto solve = [&](char const *part) -> std::vector<double> {
+                ctl.ground({{part, {}}});
+                auto hnd = SolveEventHandler{prp};
+                REQUIRE(ctl.solve({}, std::ref(hnd)).satisfiable());
+                auto res = std::vector<double>{};
+                if (translate > 0) {
+                    REQUIRE(!prp.has_minimize());
+                    auto costs = ctl.stats()["summary"]["costs"];
+                    for (size_t i = 0; i != costs.array().size(); ++i) {
+                        res.emplace_back(costs[i].value());
+                    }
+                } else {
+                    auto num = prp.get_minimize().levels().size();
+                    auto stats = ctl.stats()["user_step"]["Clingcon"];
+                    for (size_t i = 0; i != num; ++i) {
+                        res.emplace_back(stats["Costs"][i].value());
+                    }
+                }
+                return res;
+            };
+            using V = std::vector<double>;
+            REQUIRE(solve("base") == V({0}));
+            // x=0 y=2 z=5
+            REQUIRE(solve("low") == V({0, 2}));
+            // y=0 x=2 z=5
+            REQUIRE(solve("high") == V({0, 2, 0}));
+            // y=0 x=5 z=2
+            REQUIRE(solve("extend") == V({0, 2, 0}));
+            REQUIRE(solve("same") == V({0, 2, 0}));
+        }
+    }
+}
+
 TEST_CASE_METHOD(Fixture, "mixed objectives", "[solving]") {
     // solve and return the number of warnings
     auto warnings = [this](std::string const &str, uint32_t translate_minimize) -> int {
@@ -595,7 +673,7 @@ TEST_CASE_METHOD(Fixture, "large values", "[solving]") {
         if (str.find("&minimize") == std::string::npos) {
             return {num, 0};
         }
-        return {num, prp.has_minimize() ? ctl.stats()["user_step"]["Clingcon"]["Cost"].value()
+        return {num, prp.has_minimize() ? ctl.stats()["user_step"]["Clingcon"]["Costs"][static_cast<size_t>(0)].value()
                                         : ctl.stats()["summary"]["costs"][static_cast<size_t>(0)].value()};
     };
     SECTION("weight constraints") {

@@ -102,7 +102,7 @@ struct Statistics {
         translate_clauses = 0;
         translate_wcs = 0;
         translate_literals = 0;
-        cost.reset();
+        cost.clear();
         for (auto &s : solver_statistics) {
             s.reset();
         }
@@ -160,7 +160,7 @@ struct Statistics {
     uint64_t translate_clauses = 0;
     uint64_t translate_wcs = 0;
     uint64_t translate_literals = 0;
-    std::optional<sum_t> cost;
+    CostVec cost;
     std::forward_list<SolverStatistics> solver_statistics;
 };
 

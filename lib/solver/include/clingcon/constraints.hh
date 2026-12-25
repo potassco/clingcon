@@ -172,13 +172,28 @@ class NonlinearConstraint final : public AbstractConstraint {
     var_t var_z_;
 };
 
-//! Class to capture minimize constraints of form `a_0*x_0 + ... + a_n * x_n + adjust`.
-class MinimizeConstraint final : public CoVarConstraint<MinimizeConstraint> {
+//! Class to capture minimize constraints.
+//!
+//! The cost of a solution is a vector with one value for each level. Costs are
+//! compared lexicographically starting with the level with the highest
+//! priority.
+class MinimizeConstraint final : public AbstractConstraint {
   public:
+    //! A level of form `a_0*x_0 + ... + a_n * x_n - adjust`.
+    struct Level {
+        int priority;     //!< the priority of the level
+        val_t adjust;     //!< the integer adjustment of the level
+        CoVarVec co_vars; //!< the coefficient/variable pairs of the level
+    };
+    using Levels = std::vector<Level>;
+
     //! Create a new minimize constraint.
-    [[nodiscard]] static auto create(val_t adjust, CoVarVec const &elems, bool sort)
-        -> std::unique_ptr<MinimizeConstraint, Destroy> {
-        return create_(elems, sort, adjust);
+    //!
+    //! Levels have to be ordered by descending priority. If parameter sort is
+    //! true, their pairs are sorted by descending absolute values of their
+    //! coefficients.
+    [[nodiscard]] static auto create(Levels levels, bool sort) -> std::unique_ptr<MinimizeConstraint, Destroy> {
+        return std::unique_ptr<MinimizeConstraint, Destroy>{new MinimizeConstraint(std::move(levels), sort)};
     }
 
     //! Create thread specific state for the constraint.
@@ -187,16 +202,14 @@ class MinimizeConstraint final : public CoVarConstraint<MinimizeConstraint> {
     //! Get the literal associated with the constraint.
     [[nodiscard]] auto literal() const -> lit_t override { return TRUE_LIT; }
 
-    //! Get the adjustment of the constraint.
-    [[nodiscard]] auto adjust() const -> val_t { return adjust_; }
+    //! Get the levels ordered by descending priority.
+    [[nodiscard]] auto levels() const -> Levels const & { return levels_; }
 
   private:
-    friend class CoVarConstraint<MinimizeConstraint>;
+    MinimizeConstraint(Levels levels, bool sort);
 
-    explicit MinimizeConstraint(val_t adjust) : adjust_{adjust} {}
-
-    //! Integer adjustment of the constraint.
-    val_t adjust_;
+    //! The levels of the constraint.
+    Levels levels_;
 };
 
 //! Class to capture terms of form `a_0*x_0 + ... + a_n * x_n + fixed` in

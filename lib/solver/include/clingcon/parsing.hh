@@ -64,7 +64,7 @@ constexpr char const *THEORY = R"(
     -  : 1, binary, left;
     .. : 0, binary, left
     };
-    disjoint_term {
+    at_term {
     -  : 4, unary;
     ** : 3, binary, right;
     *  : 2, binary, left;
@@ -80,11 +80,11 @@ constexpr char const *THEORY = R"(
     &__sum_b/0 : sum_term, {<=,=,!=,<,>,>=}, sum_term, any;
     &__nsum_h/0 : sum_term, {<=,=,!=,<,>,>=}, sum_term, any;
     &__nsum_b/0 : sum_term, {<=,=,!=,<,>,>=}, sum_term, any;
-    &minimize/0 : sum_term, directive;
-    &maximize/0 : sum_term, directive;
+    &minimize/0 : at_term, directive;
+    &maximize/0 : at_term, directive;
     &show/0 : sum_term, directive;
     &distinct/0 : sum_term, head;
-    &disjoint/0 : disjoint_term, head;
+    &disjoint/0 : at_term, head;
     &dom/0 : dom_term, {=}, sum_term, head
 }.
 )";
@@ -119,8 +119,8 @@ class AbstractConstraintBuilder {
     //! Add a non-linear sum constraint.
     [[nodiscard]] virtual auto add_nonlinear(lit_t lit, val_t co_ab, var_t var_a, var_t var_b, val_t co_c, var_t var_c,
                                              val_t rhs, bool strict) -> bool = 0;
-    //! Extend the minimize constraint.
-    virtual void add_minimize(val_t co, var_t var) = 0;
+    //! Extend the level of the minimize constraint with the given priority.
+    virtual void add_minimize(val_t co, var_t var, int priority) = 0;
     //! Add a distinct constraint.
     [[nodiscard]] virtual auto add_distinct(lit_t lit, std::vector<std::pair<CoVarVec, val_t>> const &elems)
         -> bool = 0;

@@ -42,11 +42,13 @@
 
 namespace Clingcon {
 
-using level_t = uint32_t;                 //!< type for decision levels
-using lit_t = Clingo::SolverLiteral;      //!< type for solver and program literals
-using var_t = uint32_t;                   //!< indexes of variables
-using val_t = int32_t;                    //!< type for values of variables and coefficients
-using sum_t = int64_t;                    //!< type for summing up values
+using level_t = uint32_t;            //!< type for decision levels
+using lit_t = Clingo::SolverLiteral; //!< type for solver and program literals
+using var_t = uint32_t;              //!< indexes of variables
+using val_t = int32_t;               //!< type for values of variables and coefficients
+using sum_t = int64_t;               //!< type for summing up values
+//! Type to represent costs, which are ordered lexicographically.
+using CostVec = std::vector<sum_t>;
 using co_var_t = std::pair<val_t, var_t>; //!< coefficient/variable pair
 using CoVarVec = std::vector<co_var_t>;
 

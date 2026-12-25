@@ -30,7 +30,6 @@
 
 #include <clingo/solve.hh>
 
-#include <atomic>
 #include <map>
 #include <optional>
 #include <set>
@@ -149,14 +148,6 @@ class Propagator final : public Clingo::Heuristic {
         return *minimize_;
     }
 
-    //! Evaluates the minimize constraint w.r.t. the given thread.
-    //!
-    //! Should be called on total assignments.
-    auto get_minimize_value(uint32_t thread_id) -> sum_t;
-
-    //! Set the `bound` of the minimize constraint.
-    void update_minimize(sum_t bound);
-
     //! Removes the minimize constraint from the lookup lists.
     auto remove_minimize() -> UniqueMinimizeConstraint;
 
@@ -204,12 +195,6 @@ class Propagator final : public Clingo::Heuristic {
     //! minimize constraints have to be removed first.
     void add_minimize_(UniqueMinimizeConstraint minimize);
 
-    //! Value of minimize constraint, when no bound has been found yet.
-    //!
-    //! Since this is the largest value a minimize constraint can take, all
-    //! models found will have a value less than or equal to it.
-    static constexpr sum_t no_bound = std::numeric_limits<sum_t>::max();
-
     //! Hash to map variable/literal pairs.
     struct PairHash : private std::hash<std::string_view> {
         static_assert(sizeof(std::pair<var_t, lit_t>) == sizeof(var_t) + sizeof(lit_t));
@@ -223,21 +208,21 @@ class Propagator final : public Clingo::Heuristic {
     //! Map from variable/literal pairs to auxiliary variables.
     using AuxMap = std::unordered_map<std::pair<var_t, lit_t>, var_t, PairHash>;
 
-    Clingo::Library lib_;                         //!< The associated library.
-    Config config_;                               //!< configuration
-    ConstraintVec constraints_;                   //!< the set of constraints
-    std::vector<Solver> solvers_;                 //!< map thread id to solvers
-    SymMap sym_map_;                              //!< map from variable names to indices
-    VarMap var_map_;                              //!< map from indices to variable names
-    Statistics stats_step_;                       //!< statistics of the current call
-    Statistics stats_accu_;                       //!< accumulated statistics
-    VarSet show_variable_;                        //!< variables to show
-    SigSet show_signature_;                       //!< signatures to show
-    AuxMap aux_map_;                              //!< map from (var, cond) pairs to aux vars
-    MinimizeConstraint *minimize_{nullptr};       //!< minimize constraint
-    std::atomic<sum_t> minimize_bound_{no_bound}; //!< bound of the minimize constraint
-    std::optional<Clingo::Logger> logger_;        //!< logger to warn once per step about mixed objectives
-    bool show_{false};                            //!< whether there is a show statement
+    Clingo::Library lib_;                   //!< The associated library.
+    Config config_;                         //!< configuration
+    ConstraintVec constraints_;             //!< the set of constraints
+    std::vector<Solver> solvers_;           //!< map thread id to solvers
+    SymMap sym_map_;                        //!< map from variable names to indices
+    VarMap var_map_;                        //!< map from indices to variable names
+    Statistics stats_step_;                 //!< statistics of the current call
+    Statistics stats_accu_;                 //!< accumulated statistics
+    VarSet show_variable_;                  //!< variables to show
+    SigSet show_signature_;                 //!< signatures to show
+    AuxMap aux_map_;                        //!< map from (var, cond) pairs to aux vars
+    MinimizeConstraint *minimize_{nullptr}; //!< minimize constraint
+    SharedBound minimize_bound_;            //!< bound of the minimize constraint
+    std::optional<Clingo::Logger> logger_;  //!< logger to warn once per step about mixed objectives
+    bool show_{false};                      //!< whether there is a show statement
 };
 
 } // namespace Clingcon

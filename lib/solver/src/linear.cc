@@ -27,7 +27,7 @@
 
 #include <algorithm>
 #include <array>
-#include <optional>
+#include <functional>
 #include <stdexcept>
 
 namespace Clingcon {
@@ -36,10 +36,10 @@ namespace {
 
 //! Common functionality of the states of sum and minimize constraints.
 //!
-//! Both constraints have the form `sum <= rhs`. The difference is that the
-//! right-hand-side of a minimize constraint depends on the best bound found so
-//! far. Hence, there might be no right-hand-side yet and clauses learned from
-//! the constraint are only valid during the current solve step.
+//! Both restrict sums of form `a_0*x_0 + ... + a_n * x_n` by an upper bound. The
+//! bounds of a minimize constraint depend on the best solution found so far.
+//! Hence, clauses learned from the constraint are only valid during the current
+//! solve step.
 template <typename T> class LinearConstraintState : public AbstractConstraintState {
     static constexpr bool tagged = std::is_same_v<T, MinimizeConstraint>;
 
@@ -51,75 +51,35 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
 
     auto constraint() -> T & override { return constraint_; }
 
-    void attach(Solver &solver) override {
-        for (auto [co, var] : constraint_) {
-            solver.add_var_watch(var, co, *this);
-        }
-    }
-
     //! The constraint only has to be propagated if its lower bound changes.
     [[nodiscard]] auto update([[maybe_unused]] Solver &solver, val_t i, bool lower) -> bool override {
         return (i > 0) == lower;
     }
 
-    //! This function propagates a constraint that became active because its
-    //! associated literal became true or because the bound of one of its
-    //! variables changed.
+  protected:
+    //! Add a clause that has been derived from the constraint.
+    [[nodiscard]] static auto add_clause_(AbstractClauseCreator &cc, std::vector<lit_t> const &clause) -> bool {
+        return cc.add_clause(clause, tagged ? Clingo::ClauseFlags::tag : Clingo::ClauseFlags::none);
+    }
+
+    //! Propagate the upper bounds of the given elements.
     //!
-    //! The function calculates the slack of the constraint w.r.t. to the
-    //! lower/upper bounds of its values. The order values are then propagated
-    //! in such a way that the slack is non-negative. The trick here is that we
-    //! can use the ordering of variables to restrict the number of
-    //! propagations. For example, for positive coefficients, we just have to
-    //! enforce the smallest order variable that would make the slack
-    //! non-negative.
+    //! The slack is the difference between the upper bound of the sum and the
+    //! sum of the lower bounds of its elements and has to be non-negative. The
+    //! order values are propagated in such a way that the slack stays
+    //! non-negative. The trick here is that we can use the ordering of
+    //! variables to restrict the number of propagations. For example, for
+    //! positive coefficients, we just have to enforce the smallest order
+    //! variable that would make the slack non-negative.
     //!
-    //! The function returns False if propagation fails, True otherwise.
-    [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc) -> bool override {
-        auto bound = get_rhs_(solver);
-        if (!bound.has_value()) {
-            return true;
-        }
-        auto rhs = *bound;
-        auto ass = cc.assignment();
-        auto clit = constraint_.literal();
-
-        assert(!ass.is_false(clit));
-
-        auto [lower, upper] = calculate_bounds(solver, constraint_);
-
-        // skip constraints that cannot become false
-        if (upper <= rhs) {
-            solver.mark_inactive(*this);
-            return true;
-        }
-        auto slack = rhs - lower;
-
-        // this is necessary to correctly handle empty constraints (and do
-        // propagation of false constraints)
-        if (slack < 0) {
-            auto &reason = solver.temp_reason();
-
-            // add reason literals
-            for (auto [co, var] : constraint_) {
-                if (!add_reason_(solver, cc, slack, var, co, reason)) {
-                    return false;
-                }
-            }
-
-            // append the consequence
-            reason.emplace_back(-clit);
-
-            solver.mark_inactive(*this);
-            return cc.add_clause(reason, tagged ? Clingo::ClauseFlags::tag : Clingo::ClauseFlags::none);
-        }
-
-        if (!ass.is_true(clit)) {
-            return true;
-        }
-        for (auto [co, var] : constraint_) {
+    //! The given function adds literals to reasons that are necessary to obtain
+    //! the upper bound of the sum.
+    template <class E, class F>
+    [[nodiscard]] static auto propagate_(Solver &solver, AbstractClauseCreator &cc, E const &elements, sum_t slack,
+                                         F explain) -> bool {
+        for (auto [co, var] : elements) {
             if (!with_view(solver.var_state(var), co, [&, var = var](auto view, sum_t co) -> bool {
-                    return propagate_(solver, cc, slack, var, view, co);
+                    return propagate_(solver, cc, elements, slack, explain, var, view, co);
                 })) {
                 return false;
             }
@@ -127,27 +87,30 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         return true;
     }
 
-  protected:
+    //! Add literals explaining why the lower bound of the sum over the given
+    //! elements is too large.
+    //!
+    //! The slack has to be negative. The given variable is ignored.
+    template <class E>
+    [[nodiscard]] static auto add_reason_(Solver &solver, AbstractClauseCreator &cc, E const &elements, sum_t slack,
+                                          std::vector<lit_t> &reason, var_t ignore = INVALID_VAR) -> bool {
+        assert(slack < 0);
+        for (auto [co, var] : elements) {
+            if (var != ignore && !add_literal_(solver, cc, slack, var, co, reason)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     T &constraint_; // NOLINT
 
   private:
-    //! Get the right-hand-side if there is any.
-    [[nodiscard]] auto get_rhs_([[maybe_unused]] Solver &solver) const -> std::optional<sum_t> {
-        if constexpr (tagged) {
-            return solver.minimize_bound();
-        } else {
-            return constraint_.rhs();
-        }
-    }
-
     //! Propagate the upper bound of the given view.
-    //!
-    //! The slack has to be non-negative.
-    template <class V>
-    [[nodiscard]] auto propagate_(Solver &solver, AbstractClauseCreator &cc, sum_t slack, var_t var, V view, sum_t co)
-        -> bool {
+    template <class E, class F, class V>
+    [[nodiscard]] static auto propagate_(Solver &solver, AbstractClauseCreator &cc, E const &elements, sum_t slack,
+                                         F &explain, var_t var, V view, sum_t co) -> bool {
         auto ass = cc.assignment();
-        auto clit = constraint_.literal();
 
         // no value violates the constraint
         if (co * (static_cast<sum_t>(view.upper()) - view.lower()) <= slack) {
@@ -165,16 +128,10 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         }
 
         // build the reason
-        slack -= co * delta;
-        assert(slack < 0);
         auto &reason = solver.temp_reason();
-        if (!ass.is_fixed(-clit)) {
-            reason.emplace_back(-clit);
-        }
-        for (auto [co_a, var_a] : constraint_) {
-            if (var_a != var && !add_reason_(solver, cc, slack, var_a, co_a, reason)) {
-                return false;
-            }
+        explain(reason);
+        if (!add_reason_(solver, cc, elements, slack - (co * delta), reason, var)) {
+            return false;
         }
 
         // append the consequence
@@ -182,7 +139,7 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         reason.emplace_back(lit);
 
         // propagate the clause
-        if (!cc.add_clause(reason, tagged ? Clingo::ClauseFlags::tag : Clingo::ClauseFlags::none)) {
+        if (!add_clause_(cc, reason)) {
             return false;
         }
 
@@ -192,8 +149,8 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     }
 
     //! Add the reason literal for the given variable unless it is fixed.
-    [[nodiscard]] auto add_reason_(Solver &solver, AbstractClauseCreator &cc, sum_t &slack, var_t var, val_t co,
-                                   std::vector<lit_t> &reason) -> bool {
+    [[nodiscard]] static auto add_literal_(Solver &solver, AbstractClauseCreator &cc, sum_t &slack, var_t var, val_t co,
+                                           std::vector<lit_t> &reason) -> bool {
         return with_view(solver.var_state(var), co, [&](auto view, sum_t co) -> bool {
             // Note: The initial bound always holds. Checking this first is
             // important because this is the case for a lot of variables.
@@ -213,8 +170,8 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     //! If there is enough slack, literals for smaller bounds can be used. The
     //! slack is adjusted accordingly but always stays negative.
     template <class V>
-    [[nodiscard]] auto calculate_reason_(Solver &solver, AbstractClauseCreator &cc, sum_t &slack, V view, sum_t co)
-        -> std::pair<bool, lit_t> {
+    [[nodiscard]] static auto calculate_reason_(Solver &solver, AbstractClauseCreator &cc, sum_t &slack, V view,
+                                                sum_t co) -> std::pair<bool, lit_t> {
         auto ass = cc.assignment();
         sum_t current = view.lower();
         // the direct reason literal
@@ -272,6 +229,50 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
 class SumConstraintState final : public LinearConstraintState<SumConstraint> {
   public:
     using LinearConstraintState::LinearConstraintState;
+
+    void attach(Solver &solver) override {
+        for (auto [co, var] : constraint_) {
+            solver.add_var_watch(var, co, *this);
+        }
+    }
+
+    //! This function propagates a constraint that became active because its
+    //! associated literal became true or because the bound of one of its
+    //! variables changed.
+    //!
+    //! The function returns false if propagation fails, true otherwise.
+    [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc) -> bool override {
+        auto ass = cc.assignment();
+        auto clit = constraint_.literal();
+        assert(!ass.is_false(clit));
+
+        // skip constraints that cannot become false
+        auto [lower, upper] = calculate_bounds(solver, constraint_);
+        if (upper <= constraint_.rhs()) {
+            solver.mark_inactive(*this);
+            return true;
+        }
+        auto slack = constraint_.rhs() - lower;
+
+        // this is necessary to correctly handle empty constraints (and do
+        // propagation of false constraints)
+        if (slack < 0) {
+            auto &reason = solver.temp_reason();
+            if (!add_reason_(solver, cc, constraint_, slack, reason)) {
+                return false;
+            }
+            reason.emplace_back(-clit);
+            solver.mark_inactive(*this);
+            return add_clause_(cc, reason);
+        }
+
+        return !ass.is_true(clit) ||
+               propagate_(solver, cc, constraint_, slack, [&](std::vector<lit_t> &reason) -> void {
+                   if (!ass.is_fixed(-clit)) {
+                       reason.emplace_back(-clit);
+                   }
+               });
+    }
 
     [[nodiscard]] auto check_solution(Solver const &solver) const -> bool override {
         sum_t lhs = 0;
@@ -502,6 +503,51 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
   public:
     using LinearConstraintState::LinearConstraintState;
 
+    void attach(Solver &solver) override {
+        for (auto const &level : constraint_.levels()) {
+            for (auto [co, var] : level.co_vars) {
+                solver.add_var_watch(var, co, *this);
+            }
+        }
+    }
+
+    //! Ensure that the cost is lexicographically smaller than or equal to the
+    //! current bound (if there is any).
+    //!
+    //! A level only has to be propagated if the lower bounds of all levels with
+    //! higher priorities are equal to their bounds. The reasons for this are
+    //! then part of the clauses for the level.
+    [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc) -> bool override {
+        auto const &bound = solver.minimize_bound();
+        auto const &levels = constraint_.levels();
+        assert(bound.empty() || bound.size() == levels.size());
+
+        // literals explaining why the preceding levels reached their bounds
+        std::vector<lit_t> prefix;
+        for (size_t i = 0; i != bound.size(); ++i) {
+            auto const &elements = levels[i].co_vars;
+            auto [lower, upper] = calculate_bounds(solver, elements);
+            auto slack = bound[i] - lower;
+
+            if (slack < 0) {
+                auto &reason = solver.temp_reason();
+                reason = prefix;
+                return add_reason_(solver, cc, elements, slack, reason) && add_clause_(cc, reason);
+            }
+            if (upper > bound[i] && !propagate_(solver, cc, elements, slack,
+                                                [&](std::vector<lit_t> &reason) -> void { reason = prefix; })) {
+                return false;
+            }
+            if (slack > 0) {
+                break;
+            }
+            if (i + 1 != bound.size() && !add_reason_(solver, cc, elements, -1, prefix)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     //! Objectives do not restrict the solutions.
     //!
     //! Note: There can be assignments exceeding the current bound because it only
@@ -513,23 +559,15 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
         return UniqueConstraintState{new MinimizeConstraintState(*this)};
     }
 
-    //! Get the number of literals required to translate the minimize constraint.
-    [[nodiscard]] auto required_literals(Solver &solver) const -> int64_t {
-        int64_t size = 0;
-        for (auto [co, var] : constraint_) {
-            auto &vs = solver.var_state(var);
-            size += static_cast<int64_t>(vs.max_bound()) - vs.min_bound();
-        }
-        return size;
-    }
-
     //! Translate the minimize constraint into clasp's minimize constraint.
+    //!
+    //! Either all levels are translated or none.
     [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc,
                                  [[maybe_unused]] ConstraintVec &added) -> Translation override {
 
         // Note: Once enabled, the objective always has to be translated.
         bool translate = config.translate_minimize() == std::numeric_limits<uint32_t>::max() ||
-                         required_literals(solver) < config.translate_minimize();
+                         required_literals_(solver) < config.translate_minimize();
         bool fits = weights_fit_(solver);
         if (!solver.translate_minimize() && (!translate || !fits)) {
             return Translation::keep;
@@ -539,12 +577,14 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
         }
 
         solver.enable_translate_minimize();
-        cc.add_minimize(TRUE_LIT, -constraint_.adjust(), 0);
-        for (auto [co, var] : constraint_) {
-            auto &vs = solver.var_state(var);
-            cc.add_minimize(TRUE_LIT, co * vs.min_bound(), 0);
-            for (auto value = vs.min_bound(); value < vs.max_bound(); ++value) {
-                cc.add_minimize(-solver.get_literal(cc, vs, value), co, 0);
+        for (auto const &[priority, adjust, co_vars] : constraint_.levels()) {
+            cc.add_minimize(TRUE_LIT, -adjust, priority);
+            for (auto [co, var] : co_vars) {
+                auto &vs = solver.var_state(var);
+                cc.add_minimize(TRUE_LIT, co * vs.min_bound(), priority);
+                for (auto value = vs.min_bound(); value < vs.max_bound(); ++value) {
+                    cc.add_minimize(-solver.get_literal(cc, vs, value), co, priority);
+                }
             }
         }
 
@@ -552,11 +592,25 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
     }
 
   private:
+    //! Get the number of literals required to translate the minimize constraint.
+    [[nodiscard]] auto required_literals_(Solver &solver) const -> int64_t {
+        int64_t size = 0;
+        for (auto const &level : constraint_.levels()) {
+            for (auto [co, var] : level.co_vars) {
+                auto &vs = solver.var_state(var);
+                size += static_cast<int64_t>(vs.max_bound()) - vs.min_bound();
+            }
+        }
+        return size;
+    }
+
     //! Check if the constant weights are in the range supported by clasp.
     auto weights_fit_(Solver &solver) const -> bool {
-        return std::ranges::all_of(constraint_, [&solver](auto co_var) -> bool {
-            auto weight = static_cast<sum_t>(co_var.first) * solver.var_state(co_var.second).min_bound();
-            return std::in_range<val_t>(weight);
+        return std::ranges::all_of(constraint_.levels(), [&solver](auto const &level) -> bool {
+            return std::ranges::all_of(level.co_vars, [&solver](auto co_var) -> bool {
+                auto weight = static_cast<sum_t>(co_var.first) * solver.var_state(co_var.second).min_bound();
+                return std::in_range<val_t>(weight);
+            });
         });
     }
 };
@@ -565,6 +619,16 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
 
 auto SumConstraint::create_state() -> UniqueConstraintState {
     return UniqueConstraintState{new SumConstraintState{*this}};
+}
+
+MinimizeConstraint::MinimizeConstraint(Levels levels, bool sort) : levels_{std::move(levels)} {
+    assert(std::ranges::is_sorted(levels_, std::greater{}, &Level::priority));
+    if (sort) {
+        for (auto &level : levels_) {
+            std::ranges::sort(level.co_vars, std::greater{},
+                              [](auto const &co_var) -> auto { return std::abs(co_var.first); });
+        }
+    }
 }
 
 auto MinimizeConstraint::create_state() -> UniqueConstraintState {

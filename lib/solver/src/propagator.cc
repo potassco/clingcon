@@ -27,6 +27,9 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
+#include <map>
+#include <sstream>
 #include <string>
 #include <string_view>
 
@@ -93,7 +96,7 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
         return true;
     }
 
-    void add_minimize(val_t co, var_t var) override { minimize_elems_.emplace_back(co, var); }
+    void add_minimize(val_t co, var_t var, int priority) override { minimize_elems_[priority].emplace_back(co, var); }
 
     //! Add a distinct constraint.
     //!
@@ -167,16 +170,21 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
     auto prepare_minimize() -> UniqueMinimizeConstraint {
         // copy values of old minimize constraint
         if (minimize_ != nullptr) {
-            for (auto elem : *minimize_) {
-                minimize_elems_.emplace_back(elem);
+            for (auto const &[priority, adjust, co_vars] : minimize_->levels()) {
+                auto &elems = minimize_elems_[priority];
+                elems.insert(elems.end(), co_vars.begin(), co_vars.end());
+                // Note: The adjustment is the negated constant of the level.
+                elems.emplace_back(safe_inv(adjust), INVALID_VAR);
             }
-            // Note: The adjustment is the negated constant of the objective.
-            minimize_elems_.emplace_back(safe_inv(minimize_->adjust()), INVALID_VAR);
         }
         // simplify minimize
         if (!minimize_elems_.empty()) {
-            auto adjust = simplify(minimize_elems_, true);
-            minimize_ = MinimizeConstraint::create(adjust, minimize_elems_, propagator_.config().sort_constraints);
+            MinimizeConstraint::Levels levels;
+            for (auto &[priority, elems] : minimize_elems_) {
+                auto adjust = simplify(elems, true);
+                levels.push_back({priority, adjust, std::move(elems)});
+            }
+            minimize_ = MinimizeConstraint::create(std::move(levels), propagator_.config().sort_constraints);
         }
 
         return std::move(minimize_);
@@ -216,7 +224,7 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
     Propagator &propagator_;
     InitClauseCreator &cc_;
     UniqueMinimizeConstraint minimize_;
-    CoVarVec minimize_elems_;
+    std::map<int, CoVarVec, std::greater<>> minimize_elems_;
 };
 
 } // namespace
@@ -237,12 +245,31 @@ void Propagator::on_model(Clingo::Model &model) {
                                                     "use --translate-opt to combine the objectives");
             logger_.reset();
         }
-        auto bound = get_minimize_value(model.thread_id());
-        auto value = Clingo::String(lib_, std::to_string(bound));
-        symbols.emplace_back(Clingo::Function(lib_, "__csp_cost", {value}));
-        if (bound <= minimize_bound_.load(std::memory_order_relaxed)) {
-            stats_step_.cost = bound;
-            update_minimize(bound - 1);
+        // Note: Costs are compared without adjustments.
+        auto const &solver = solver_(model.thread_id());
+        auto const &levels = minimize_->levels();
+        // Note: Like in clasp, priorities are not shown if there is just one
+        // or if they are consecutive and end with zero.
+        auto show_priorities = levels.size() > 1 && (levels.back().priority != 0 ||
+                                                     std::cmp_not_equal(levels.front().priority, levels.size() - 1));
+        CostVec sums;
+        CostVec cost;
+        std::ostringstream oss;
+        for (auto const &[priority, adjust, co_vars] : levels) {
+            sum_t sum = 0;
+            for (auto [co, var] : co_vars) {
+                sum += static_cast<sum_t>(co) * solver.get_value(var);
+            }
+            sums.emplace_back(sum);
+            cost.emplace_back(sum - adjust);
+            oss << (cost.size() > 1 ? " " : "") << cost.back();
+            if (show_priorities) {
+                oss << "@" << priority;
+            }
+        }
+        symbols.emplace_back(Clingo::Function(lib_, "__csp_cost", {Clingo::String(lib_, oss.str())}));
+        if (minimize_bound_.improve(std::move(sums))) {
+            stats_step_.cost = std::move(cost);
         }
     }
 
@@ -261,8 +288,13 @@ void Propagator::add_statistics_(Clingo::Stats root, Statistics &stats) {
 
     auto clingcon = root.map().insert("Clingcon", StatsType::map).map();
 
-    if (stats.cost.has_value()) {
-        clingcon.insert("Cost", StatsType::value) = static_cast<double>(*stats.cost);
+    if (!stats.cost.empty()) {
+        // Note: This always is an array because the number of levels can change
+        // between solve calls and existing keys cannot be removed.
+        auto costs = clingcon.insert("Costs", StatsType::array).array();
+        for (size_t i = 0; i != stats.cost.size(); ++i) {
+            costs.ensure(i, StatsType::value) = static_cast<double>(stats.cost[i]);
+        }
     }
 
     auto init_time = clingcon.insert("Init time in seconds", StatsType::map).map();
@@ -366,7 +398,8 @@ void Propagator::do_init(Clingo::Assignment assignment, Clingo::PropagateInit in
     UniqueMinimizeConstraint minimize{remove_minimize()};
     auto had_minimize = minimize != nullptr;
 
-    // remove solve step local and fixed literals
+    // remove solve step local bounds, solve step local literals, and fixed literals
+    minimize_bound_.reset();
     for (auto &solver : solvers_) {
         solver.update();
     }
@@ -430,7 +463,6 @@ void Propagator::do_init(Clingo::Assignment assignment, Clingo::PropagateInit in
     if (has_minimize()) {
         init.check_mode(Clingo::PropagatorCheckMode::both);
         logger_ = init.logger();
-        update_minimize(no_bound);
     }
 
     auto max_var = static_cast<var_t>(cc.assignment().size());
@@ -526,11 +558,7 @@ void Propagator::do_check(Clingo::Assignment ass, Clingo::PropagateControl contr
     auto dl = ass.decision_level();
 
     if (minimize_ != nullptr) {
-        auto minimize_bound = minimize_bound_.load(std::memory_order_relaxed);
-        if (minimize_bound != no_bound) {
-            auto bound = minimize_bound + minimize_->adjust();
-            solver.update_minimize(*minimize_, dl, bound);
-        }
+        solver.update_minimize(*minimize_, dl, minimize_bound_);
     }
 
     ControlClauseCreator cc{ass, control, solver.statistics()};
@@ -611,22 +639,6 @@ auto Propagator::remove_minimize() -> UniqueMinimizeConstraint {
     constraints_.erase(it);
     minimize_ = nullptr;
     return minimize;
-}
-
-auto Propagator::get_minimize_value(uint32_t thread_id) -> sum_t {
-    assert(has_minimize());
-    auto &solver = solver_(thread_id);
-
-    sum_t bound = 0;
-    for (auto [co, var] : *minimize_) {
-        bound += static_cast<sum_t>(co) * solver.get_value(var);
-    }
-    return bound - minimize_->adjust();
-}
-
-void Propagator::update_minimize(sum_t bound) {
-    assert(has_minimize());
-    minimize_bound_ = bound;
 }
 
 } // namespace Clingcon

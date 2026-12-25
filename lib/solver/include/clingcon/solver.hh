@@ -30,9 +30,12 @@
 #include <clingcon/interval_set.hh>
 #include <clingcon/statistics.hh>
 #include <clingcon/types.hh>
+
+#include <atomic>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -47,6 +50,52 @@ namespace Clingcon {
 
 struct Destroy {
     template <class T> void operator()(T *x) const;
+};
+
+//! Bound of the minimize constraint shared between threads.
+class SharedBound {
+  public:
+    //! Remove the bound.
+    //!
+    //! This function must not be called during search.
+    void reset() {
+        version_ = 0;
+        bound_.clear();
+    }
+
+    //! Require costs to be strictly smaller than the given one.
+    //!
+    //! Returns false if the cost exceeds the current bound.
+    auto improve(CostVec cost) -> bool {
+        assert(!cost.empty());
+        std::scoped_lock lock{mutex_};
+        if (!bound_.empty() && cost > bound_) {
+            return false;
+        }
+        bound_ = std::move(cost);
+        --bound_.back();
+        ++version_;
+        return true;
+    }
+
+    //! Update the given bound and version if there is a newer bound.
+    //!
+    //! Returns true if there was a newer bound. The version of a missing bound
+    //! is zero.
+    auto load(uint64_t &version, CostVec &bound) const -> bool {
+        if (version_.load(std::memory_order_acquire) == version) {
+            return false;
+        }
+        std::scoped_lock lock{mutex_};
+        version = version_;
+        bound = bound_;
+        return true;
+    }
+
+  private:
+    mutable std::mutex mutex_;
+    std::atomic<uint64_t> version_{0};
+    CostVec bound_;
 };
 
 class Solver;
@@ -541,10 +590,13 @@ class Solver {
     [[nodiscard]] auto get_value(var_t var) const -> val_t;
 
     //! Get the current bound of the minimize constraint.
-    [[nodiscard]] auto minimize_bound() const -> std::optional<sum_t>;
+    //!
+    //! There is one value per level of the constraint. The result is empty if
+    //! there is no bound yet.
+    [[nodiscard]] auto minimize_bound() const -> CostVec const & { return minimize_bound_; }
 
-    //! Updates the bound of the minimize constraint in this state.
-    void update_minimize(AbstractConstraint &constraint, level_t level, sum_t bound);
+    //! Update the bound of the minimize constraint in this state.
+    void update_minimize(AbstractConstraint &constraint, level_t level, SharedBound const &bound);
 
     //! Watch the given variable notifying given constraint state on changes.
     //!
@@ -808,7 +860,9 @@ class Solver {
     //! Offset to speed up Solver::simplify.
     uint32_t trail_offset_{0};
     //! Current bound of the minimize constraint (if any).
-    std::optional<sum_t> minimize_bound_;
+    CostVec minimize_bound_;
+    //! The version of the bound. See SharedBound::load.
+    uint64_t minimize_version_{0};
     //! The minimize constraint might not have been fully propagated below this
     //! level. See Solver::update_minimize.
     level_t minimize_level_{0};

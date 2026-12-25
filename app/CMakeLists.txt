@@ -49,6 +49,10 @@ if(CLINGCON_BUILD_TESTS)
     add_app_test(knapsack 30 "Optimization: -13[\r\n]+OPTIMUM FOUND" "${examples}/knapsack/knapsack.lp" 0)
     add_app_test(move 30 "Optimization: 15[\r\n]+OPTIMUM FOUND" "${examples}/move/encoding.lp" 0)
     add_app_test(n-queens 30 "Models +: 4" "${examples}/n-queens/encoding.lp" -c n=6 0)
+    add_app_test(priorities 30 "Cost: 14@2 3@1[\r\n]+SATISFIABLE"
+        "${examples}/priorities/encoding.lp" 0 --translate-opt=0)
+    add_app_test(priorities-translate 30 "Optimization: 14@2 3@1[\r\n]+OPTIMUM FOUND"
+        "${examples}/priorities/encoding.lp" 0)
     add_app_test(send-more-money 30 "d=7 e=5 m=1 n=6 o=0 r=8 s=9 y=2.*Models +: 1"
         "${examples}/send-more-money/encoding.lp" 0)
     # NOTE: on macOS, applications in the build tree do not reliably find Python

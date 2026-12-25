@@ -124,7 +124,7 @@ class TestBuilder : public Clingcon::AbstractConstraintBuilder {
         return true;
     }
 
-    void add_minimize(val_t co, var_t var) override { minimize_.emplace_back(co, var); }
+    void add_minimize(val_t co, var_t var, int priority) override { minimize_.emplace_back(co, var, priority); }
 
     auto add_distinct(lit_t lit, std::vector<std::pair<CoVarVec, val_t>> const &elems) -> bool override {
         oss_ << lit << " -> ";
@@ -193,8 +193,11 @@ class TestBuilder : public Clingcon::AbstractConstraintBuilder {
         if (!minimize_.empty()) {
             oss_ << "#minimize { ";
             bool sep{false};
-            for (auto const &[co, var] : minimize_) {
+            for (auto const &[co, var, priority] : minimize_) {
                 oss_ << (sep ? " + " : "") << co << "*" << vars_[var];
+                if (priority != 0) {
+                    oss_ << "@" << priority;
+                }
                 sep = true;
             }
             oss_ << " }.";
@@ -207,7 +210,7 @@ class TestBuilder : public Clingcon::AbstractConstraintBuilder {
     lit_t literals_{2};
     std::vector<Clingo::Symbol> vars_;
     std::map<std::pair<var_t, lit_t>, var_t> cond_vars_;
-    CoVarVec minimize_;
+    std::vector<std::tuple<val_t, var_t, int>> minimize_;
 };
 
 struct Fixture {
@@ -373,6 +376,13 @@ TEST_CASE_METHOD(Fixture, "parsing dom") {
 TEST_CASE_METHOD(Fixture, "parsing optimize") {
     REQUIRE(parse("&minimize { x - z }.") == "#minimize { 1*x + -1*z }.");
     REQUIRE(parse("&maximize { x - z }.") == "#minimize { -1*x + 1*z }.");
+    // levels
+    REQUIRE(parse("&minimize { x@2; 2*y-z@1+0; z@0; z@ -1 }.") ==
+            "#minimize { 1*x@2 + 2*y@1 + -1*z@1 + 1*z + 1*z@-1 }.");
+    REQUIRE(parse("&maximize { x@2 }.") == "#minimize { -1*x@2 }.");
+    REQUIRE_THROWS(parse("&minimize { x@y }."));
+    REQUIRE_THROWS(parse("&minimize { x@1@2 }."));
+    REQUIRE_THROWS(parse("&sum { x@1 } <= 0."));
 }
 
 TEST_CASE_METHOD(Fixture, "parsing nonlinear") {

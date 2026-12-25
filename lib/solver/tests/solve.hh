@@ -170,13 +170,13 @@ struct Fixture {
         bool has_minimize = prp.has_minimize();
         if (has_minimize && !hnd.models.empty()) {
             auto minimize = prp.remove_minimize();
-            CoVarVec elems;
-            elems.reserve(minimize->size());
-            for (auto [co, var] : *minimize) {
-                elems.emplace_back(co, var);
+            auto stats = ctl.stats()["user_step"]["Clingcon"];
+            auto num = minimize->levels().size();
+            for (size_t i = 0; i != num; ++i) {
+                auto const &[priority, adjust, elems] = minimize->levels()[i];
+                auto bound = static_cast<val_t>(stats["Costs"][i].value());
+                prp.add_constraint(SumConstraint::create(TRUE_LIT, bound + adjust, elems, true));
             }
-            val_t bound = static_cast<val_t>(ctl.stats()["user_step"]["Clingcon"]["Cost"].value());
-            prp.add_constraint(SumConstraint::create(TRUE_LIT, bound + minimize->adjust(), elems, true));
             hnd.models.erase(hnd.models.begin(), hnd.models.end() - 1);
         }
         std::ranges::sort(hnd.models);
@@ -301,8 +301,8 @@ struct Fixture {
             }
             std::optional<val_t> bound;
             auto stat = ctl.stats()["user_step"]["Clingcon"].map();
-            if (stat.contains("Cost")) {
-                bound = static_cast<val_t>(stat["Cost"].value());
+            if (stat.contains("Costs")) {
+                bound = static_cast<val_t>(stat["Costs"][static_cast<size_t>(0)].value());
             } else {
                 stat = ctl.stats()["summary"].map();
                 if (stat.contains("costs")) {

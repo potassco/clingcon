@@ -130,7 +130,7 @@ TEST_CASE("check solution", "[solver]") {
     REQUIRE(check(*DisjointConstraint::create(TRUE_LIT, {{3, x}, {5, y}, {1, z}})));
     REQUIRE(!check(*DisjointConstraint::create(TRUE_LIT, {{4, x}, {5, y}, {1, z}})));
     // objectives do not restrict solutions
-    REQUIRE(check(*MinimizeConstraint::create(0, {{1, x}}, true)));
+    REQUIRE(check(*MinimizeConstraint::create({{0, 0, {{1, x}}}}, true)));
 }
 
 TEST_CASE("view", "[view]") {
