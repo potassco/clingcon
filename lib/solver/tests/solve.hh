@@ -162,7 +162,7 @@ struct Fixture {
 
     auto solve(Config &config, std::string const &str) -> S {
 
-        Clingo::Control ctl{lib, {"100", "--opt-mode=optN", "-t8", OPT_STRATEGY}};
+        Clingo::Control ctl{lib, {"100", "--opt-mode=optN", "-t8", OPT_STRATEGY, LEARN_EXPLICIT}};
         auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
         prp.config() = config;
         auto hnd = SolveEventHandler{prp};
