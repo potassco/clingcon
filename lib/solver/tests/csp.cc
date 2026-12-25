@@ -539,6 +539,38 @@ TEST_CASE_METHOD(Fixture, "statistics", "[solving]") {
     REQUIRE(count("unsat") == std::pair{0.0, 1.0});
 }
 
+TEST_CASE_METHOD(Fixture, "mixed objectives", "[solving]") {
+    // solve and return the number of warnings
+    auto warnings = [this](std::string const &str, uint32_t translate_minimize) -> int {
+        auto num = 0;
+        auto logger = Clingo::Logger{[&num](Clingo::Message const &msg) -> void {
+            if (msg.code == Clingo::MessageCode::warn && msg.text.find("&minimize") != std::string_view::npos) {
+                ++num;
+            }
+        }};
+        auto ctl = Clingo::Control{lib, {"0"}, &logger};
+        auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
+        prp.config() = make_config(0, 0, 0, 0, translate_minimize, 0, 2, true, false, false);
+        ctl.parse_string(THEORY);
+
+        auto prg = Clingo::AST::Program{lib};
+        auto state = RewriteState{};
+        Clingo::AST::parse(lib, str, [&](auto const &stm) -> auto {
+            transform(lib, stm, state, [&](Clingo::AST::Node const &stm) -> auto { prg.add(stm); }, true);
+        });
+        ctl.join(prg);
+        ctl.ground();
+        auto hnd = SolveEventHandler{prp};
+        REQUIRE(ctl.solve({}, std::ref(hnd)).satisfiable());
+        return num;
+    };
+    REQUIRE(warnings("{a}. &minimize{ x }. #minimize{ 1: a }.", 0) == 1);
+    REQUIRE(warnings("{a}. &minimize{ x }. :~ a. [1@2]", 0) == 1);
+    REQUIRE(warnings("{a}. &minimize{ x }. #minimize{ 1: a }.", 100) == 0);
+    REQUIRE(warnings("{a}. &minimize{ x }.", 0) == 0);
+    REQUIRE(warnings("{a}. #minimize{ 1: a }.", 0) == 0);
+}
+
 TEST_CASE_METHOD(Fixture, "large values", "[solving]") {
     // solve a program and return the number of models and the best cost
     auto run = [this](std::string const &str, double weight_constraint_ratio,

@@ -32,6 +32,7 @@
 
 #include <atomic>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -66,6 +67,9 @@ class Propagator final : public Clingo::Heuristic {
     auto config() -> Config & { return config_; }
 
     //! Extend the model with the assignment and take care of minimization.
+    //!
+    //! Warns if the solver has an objective in addition to the minimize
+    //! constraint. The two are optimized independently of each other.
     void on_model(Clingo::Model &model);
 
     //! Callback to update step and accumulated statistics.
@@ -232,6 +236,7 @@ class Propagator final : public Clingo::Heuristic {
     AuxMap aux_map_;                              //!< map from (var, cond) pairs to aux vars
     MinimizeConstraint *minimize_{nullptr};       //!< minimize constraint
     std::atomic<sum_t> minimize_bound_{no_bound}; //!< bound of the minimize constraint
+    std::optional<Clingo::Logger> logger_;        //!< logger to warn once per step about mixed objectives
     bool show_{false};                            //!< whether there is a show statement
 };
 

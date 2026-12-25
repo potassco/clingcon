@@ -231,6 +231,12 @@ void Propagator::on_model(Clingo::Model &model) {
     }
 
     if (has_minimize()) {
+        if (logger_.has_value() && !model.cost().empty()) {
+            logger_->log(Clingo::MessageCode::warn, "the program mixes &minimize with #minimize constraints: "
+                                                    "the optima found depend on the search; "
+                                                    "use --translate-opt to combine the objectives");
+            logger_.reset();
+        }
         auto bound = get_minimize_value(model.thread_id());
         auto value = Clingo::String(lib_, std::to_string(bound));
         symbols.emplace_back(Clingo::Function(lib_, "__csp_cost", {value}));
@@ -423,6 +429,7 @@ void Propagator::do_init(Clingo::Assignment assignment, Clingo::PropagateInit in
     // to the model lock too.
     if (has_minimize()) {
         init.check_mode(Clingo::PropagatorCheckMode::both);
+        logger_ = init.logger();
         update_minimize(no_bound);
     }
 

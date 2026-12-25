@@ -12,6 +12,7 @@
 - evaluate `/`, `\`, and `**` in constant terms like clingo
 - fix `&dom` directives with empty domains, which were ignored
 - improve propagation of `&sum`, `&nsum`, `&distinct`, and `&disjoint` constraints
+- warn about mixing `#minimize` with `&minimize` constraints that are not translated
 - improve translation of `&disjoint` constraints with two elements
 - fix number of constraints in statistics when solving multiple times with an objective
 - fix quadratic setup time for programs with many constraints that are facts
