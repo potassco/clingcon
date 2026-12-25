@@ -99,8 +99,7 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
     //!
     //! Binary distinct constraints will be represented with a sum constraint.
     [[nodiscard]] auto add_distinct(lit_t lit, std::vector<std::pair<CoVarVec, val_t>> const &elems) -> bool override {
-        auto truth = map_truth(cc_.assignment().value(lit));
-        if (truth == TruthValue::False) {
+        if (cc_.assignment().is_false(lit)) {
             return true;
         }
 
@@ -109,107 +108,29 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
             return true;
         }
 
+        if (elems.size() < 2) {
+            return true;
+        }
+
         // Note: even though translation is also handled in constraints, it is
         // easier to do it here right away because at this point we can also
         // add trivial constraints that will be simplified further later on.
         // The only advantage of doing it in the constraint would be that we
         // potentially have to introduce fewer literals.
-        CoVarVec celems;
-        for (auto it = elems.begin(), ie = elems.end(); it != ie; ++it) {
-            for (auto jt = it + 1; jt != ie; ++jt) {
-                auto rhs = jt->second - it->second;
-                celems.assign(it->first.begin(), it->first.end());
-                for (auto [co, var] : jt->first) {
-                    celems.emplace_back(-co, var);
-                }
-                rhs += simplify(celems, true);
-
-                if (celems.empty()) {
-                    if (rhs == 0) {
-                        return cc_.add_clause(std::to_array({-lit}));
-                    }
-                    continue;
-                }
-
-                auto a = cc_.add_literal();
-                auto b = -a;
-                if (truth != TruthValue::True) {
-                    b = cc_.add_literal();
-                    if (!cc_.add_clause(std::to_array({a, b, -lit}))) {
-                        return false;
-                    }
-                    if (!cc_.add_clause(std::to_array({-a, -b}))) {
-                        return false;
-                    }
-                    if (!cc_.add_clause(std::to_array({lit, -a}))) {
-                        return false;
-                    }
-                    if (!cc_.add_clause(std::to_array({lit, -b}))) {
-                        return false;
-                    }
-                }
-
-                if (!add_constraint(a, celems, check_valid_value(rhs - 1), false)) {
-                    return false;
-                }
-                for (auto &co_var : celems) {
-                    co_var.first = -co_var.first;
-                }
-                if (!add_constraint(b, celems, check_valid_value(-rhs - 1), false)) {
-                    return false;
-                }
-            }
+        auto const &[elems_a, fixed_a] = elems.front();
+        auto const &[elems_b, fixed_b] = elems.back();
+        auto celems = elems_a;
+        for (auto [co, var] : elems_b) {
+            celems.emplace_back(-co, var);
         }
-
-        return true;
+        auto rhs = fixed_b - fixed_a;
+        rhs += simplify(celems, true);
+        return add_either_(lit, celems, rhs - 1, -rhs - 1);
     }
 
-    static auto translate_disjoint_(var_t const &i, var_t const &j, val_t rhs) -> std::tuple<lit_t, CoVarVec, val_t> {
-        CoVarVec elems;
-        elems.emplace_back(1, i);
-        elems.emplace_back(-1, j);
-        rhs += simplify(elems);
-        lit_t lit = 0;
-        if (elems.empty()) {
-            lit = rhs >= 0 ? TRUE_LIT : -TRUE_LIT;
-        }
-        return {lit, elems, rhs};
-    }
-
-    auto translate_disjoint_(lit_t &lit, CoVarVec const &elems, val_t rhs) -> bool {
-        if (lit == 0) {
-            lit = add_literal();
-            if (!add_constraint(lit, elems, rhs, true)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    auto translate_disjoint_(lit_t lit, co_var_t const &i, co_var_t const &j) -> bool {
-        assert(i.first > 0 && j.first > 0);
-
-        // lower_i >= lower_j    (lower_j - lower_i <= 0)
-        auto [lit_a, elems_a, rhs_a] = translate_disjoint_(j.second, i.second, 0);
-        if (lit_a == -TRUE_LIT) {
-            return true;
-        }
-        // lower_i <= upper_j    (lower_i - upper_j <= 0)
-        auto [lit_b, elems_b, rhs_b] = translate_disjoint_(i.second, j.second, j.first - 1);
-        if (lit_b == -TRUE_LIT) {
-            return true;
-        }
-
-        if (!translate_disjoint_(lit_a, elems_a, rhs_a)) {
-            return false;
-        }
-        if (!translate_disjoint_(lit_b, elems_b, rhs_b)) {
-            return false;
-        }
-
-        return cc_.add_clause(std::to_array({-lit, -lit_a, -lit_b}));
-    }
-
+    //! Add a disjoint constraint.
+    //!
+    //! Binary disjoint constraints will be represented with sum constraints.
     [[nodiscard]] auto add_disjoint(lit_t lit, CoVarVec const &elems) -> bool override {
         if (cc_.assignment().is_false(lit)) {
             return true;
@@ -220,29 +141,18 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
             return true;
         }
 
-        CoVarVec celems;
-        for (auto it = elems.begin(), ie = elems.end(); it != ie; ++it) {
-            for (auto jt = it + 1; jt != ie; ++jt) {
-                // TODO: this is a really bad translation. The following would
-                // be way better:
-                //
-                //     c = add_literal()
-                //     c => start_i >= end_j
-                //     -c => start_j >= end_i
-                //
-                // But currently it is
-                //
-                //     :- start_i >= start_j, start_i <= end_j.
-                //     :- start_j >= start_i, start_j <= end_i.
-                //
-                // using *strict* constraints.
-                if (!translate_disjoint_(lit, *it, *jt) || !translate_disjoint_(lit, *jt, *it)) {
-                    return false;
-                }
-            }
+        if (elems.size() < 2) {
+            return true;
         }
 
-        return true;
+        // Note: Either the first interval ends before the second one starts or
+        // the other way round. Both cannot happen because lengths are positive.
+        auto [len_a, var_a] = elems.front();
+        auto [len_b, var_b] = elems.back();
+        assert(len_a > 0 && len_b > 0);
+        auto celems = CoVarVec{{1, var_a}, {-1, var_b}};
+        static_cast<void>(simplify(celems, true));
+        return add_either_(lit, celems, -len_a, -len_b);
     }
 
     [[nodiscard]] auto add_dom(lit_t lit, var_t var, IntervalSet<val_t> const &elems) -> bool override {
@@ -273,6 +183,36 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
     }
 
   private:
+    //! Add constraint `lit -> elems <= rhs_a || -elems <= rhs_b`.
+    //!
+    //! The two inequalities must exclude each other. This ensures that the
+    //! literals introduced for them are determined by the values of the
+    //! variables and solutions are not duplicated.
+    [[nodiscard]] auto add_either_(lit_t lit, CoVarVec elems, val_t rhs_a, val_t rhs_b) -> bool {
+        assert(static_cast<sum_t>(rhs_a) + rhs_b < 0);
+        if (elems.empty()) {
+            return rhs_a >= 0 || rhs_b >= 0 || cc_.add_clause(std::to_array({-lit}));
+        }
+
+        auto a = cc_.add_literal();
+        auto b = -a;
+        if (!cc_.assignment().is_true(lit)) {
+            b = cc_.add_literal();
+            if (!cc_.add_clause(std::to_array({a, b, -lit})) || !cc_.add_clause(std::to_array({-a, -b})) ||
+                !cc_.add_clause(std::to_array({lit, -a})) || !cc_.add_clause(std::to_array({lit, -b}))) {
+                return false;
+            }
+        }
+
+        if (!add_constraint(a, elems, check_valid_value(rhs_a), false)) {
+            return false;
+        }
+        for (auto &co_var : elems) {
+            co_var.first = -co_var.first;
+        }
+        return add_constraint(b, elems, check_valid_value(rhs_b), false);
+    }
+
     Propagator &propagator_;
     InitClauseCreator &cc_;
     UniqueMinimizeConstraint minimize_;

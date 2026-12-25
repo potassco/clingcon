@@ -157,6 +157,11 @@ TEST_CASE_METHOD(Fixture, "disjoint", "[solving]") {
             S({"a x=2 y=1 z=3", "x=1 y=1 z=3", "x=2 y=1 z=3"}));
     // the sum of the durations exceeds the range of 32-bit integers
     REQUIRE(solve("&disjoint{ x(X)@1000000000 : X=1..4 }.") == S({}));
+    // binary constraints are translated without duplicating solutions
+    REQUIRE(solve("&dom{0..3}=x. &dom{0..3}=y. {a}. &disjoint{x@3;y@2} :- a. &sum{x;y} = 3.") ==
+            S({"a x=0 y=3", "a x=3 y=0", "x=0 y=3", "x=1 y=2", "x=2 y=1", "x=3 y=0"}));
+    REQUIRE(solve("&dom{0..1}=x. {a}. &disjoint{x@3;x@2} :- a.") == S({"x=0", "x=1"}));
+    REQUIRE(solve("&dom{0..1}=x. {a}. &disjoint{x@3;x@0} :- a.") == S({"a x=0", "a x=1", "x=0", "x=1"}));
     REQUIRE(solve("&dom{1..4}=x. &dom{1..4}=y. &disjoint{x@3;y@3}.") == S({"x=1 y=4", "x=4 y=1"}));
     REQUIRE(solve("&dom{1..5}=x. &dom{1..5}=y. &dom{1..5}=z. &disjoint{x@2; y@2; z@2}.") ==
             S({"x=1 y=3 z=5", "x=1 y=5 z=3", "x=3 y=1 z=5", "x=3 y=5 z=1", "x=5 y=1 z=3", "x=5 y=3 z=1"}));
