@@ -414,7 +414,7 @@ void Propagator::do_init(Clingo::Assignment assignment, Clingo::PropagateInit in
     auto had_minimize = minimize != nullptr;
 
     // remove solve step local bounds, solve step local literals, and fixed literals
-    minimize_bound_.reset();
+    minimize_bound_.reset(config_.bisect_effort());
     for (auto &solver : solvers_) {
         solver.update();
     }
@@ -575,7 +575,7 @@ void Propagator::do_check(Clingo::Assignment ass, Clingo::PropagateControl contr
 
     if (minimize_ != nullptr) {
         auto const &guards = minimize_->guards();
-        if (!guards.add_fact(cc)) {
+        if (!guards.add_clauses(cc, minimize_bound_, solver.minimize_state())) {
             return;
         }
         auto changed = guards.update(ass, minimize_bound_, solver.minimize_state());

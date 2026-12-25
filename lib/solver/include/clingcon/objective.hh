@@ -52,22 +52,52 @@ namespace Clingcon {
 //! Schemes to select targets for the cost on a level.
 enum class TargetScheme : uint8_t {
     Linear, //!< accept all better costs
-    Bisect, //!< halve the range of better costs
+    Bisect, //!< halve the range of better costs starting with small steps
 };
 
-//! Select a target among the better costs.
+//! Class to select targets among the better costs on a level.
 //!
-//! The target is a value between the lower bound and the largest better cost.
-//! If there are no better costs, it is equal to the given upper bound.
-[[nodiscard]] auto select_target(TargetScheme scheme, sum_t lower, sum_t upper) -> sum_t;
+//! The distance between the target and the best cost starts small and is
+//! doubled whenever a target is reached until the range of better costs is
+//! bisected. If it takes too much effort to reach or refute a target, it should
+//! be given up. The distance is then halved.
+//!
+//! What is too much depends on the effort to reach previous targets. The limit
+//! also grows with each target that is given up in a row. Hence, it is adjusted
+//! to the difficulty of the problem.
+class TargetSelector {
+  public:
+    //! Create a selector that does not give up below the given effort.
+    explicit TargetSelector(uint64_t min_effort) : min_effort_{min_effort} {}
+
+    //! Select a target between the lower bound and the largest better cost.
+    //!
+    //! If there are no better costs, it is equal to the upper bound.
+    [[nodiscard]] auto select(sum_t lower, sum_t upper) const -> sum_t;
+
+    //! Tell the selector that a target has been reached with the given effort.
+    void reached(uint64_t effort);
+
+    //! Check if a target should be given up after the given effort.
+    [[nodiscard]] auto exhausted(uint64_t effort) const -> bool;
+
+    //! Tell the selector that the given target has been given up.
+    void give_up(sum_t target, sum_t upper);
+
+  private:
+    uint64_t min_effort_;  //!< minimum effort before giving up
+    sum_t distance_{1};    //!< the number of better costs to skip plus one
+    double effort_{0};     //!< average effort to reach a target
+    uint32_t failures_{0}; //!< number of targets given up in a row
+};
 
 //! Bound of the minimize constraint shared between threads.
 class SharedBound {
   public:
-    //! Remove the bound.
+    //! Remove the bound and set the minimum effort before giving up on targets.
     //!
     //! This function must not be called during search.
-    void reset();
+    void reset(uint64_t min_effort = DEFAULT_BISECT_EFFORT);
 
     //! Require costs to be strictly smaller than the given one.
     //!
@@ -85,7 +115,18 @@ class SharedBound {
     //! The target is selected using the given scheme and lower bound. All
     //! threads get the same target for the same step. It only changes if a
     //! better cost falls below it and then decreases. There must be a bound.
-    auto target(size_t level, size_t step, TargetScheme scheme, sum_t lower) -> sum_t;
+    //!
+    //! The effort is the one spent by the calling thread on the target so far.
+    auto target(size_t level, size_t step, TargetScheme scheme, sum_t lower, uint64_t effort) -> sum_t;
+
+    //! Give up on the current target if the given effort is too high.
+    //!
+    //! Returns true if the target has been given up now or before. Targets that
+    //! accept all better costs are never given up.
+    auto give_up(size_t level, size_t step, uint64_t effort) -> bool;
+
+    //! Check if the target for the given level and step has been given up.
+    [[nodiscard]] auto given_up(size_t level, size_t step) const -> bool;
 
     //! Get the largest cost that improves on the given level.
     [[nodiscard]] static auto improving_cost(CostVec const &bound, size_t level) -> sum_t {
@@ -94,10 +135,22 @@ class SharedBound {
     }
 
   private:
+    //! The targets for a level.
+    struct Targets {
+        //! The target for a step.
+        struct Step {
+            sum_t target{std::numeric_limits<sum_t>::max()};
+            bool given_up{false};
+        };
+        std::vector<Step> steps;
+        TargetSelector selector;
+    };
+
     mutable std::mutex mutex_;
     std::atomic<uint64_t> version_{0};
+    uint64_t min_effort_{DEFAULT_BISECT_EFFORT};
     CostVec bound_;
-    std::vector<CostVec> targets_;
+    std::vector<Targets> targets_;
 };
 
 //! The progress when optimizing levels one after the other.
@@ -125,6 +178,14 @@ struct MinimizeState {
     uint64_t version{0};
     //! The progress when optimizing levels one after the other.
     MinimizeProgress progress;
+    //! The approximate effort spent on the current target.
+    //!
+    //! This is the number of checks while the current guard is true since the
+    //! last change of the bound or guard. Unlike the number of conflicts, it
+    //! also accounts for the time between conflicts.
+    uint64_t effort{0};
+    //! The number of optimal levels whose guards have been discarded.
+    size_t discarded{0};
 };
 
 //! Literals to optimize the levels of a minimize constraint one after the
@@ -136,6 +197,12 @@ struct MinimizeState {
 //! Once a guard has been refuted, the target plus one is a lower bound for the
 //! cost and the next guard is used. The best cost is optimal if it cannot be
 //! improved without falling below the lower bound.
+//!
+//! A target can also be given up if it is too difficult. Its guard is then made
+//! false without obtaining a lower bound. Furthermore, all guards of optimal
+//! levels are made false. If another thread still works on such a level, it can
+//! consider them refuted. This is correct because targets are always smaller
+//! than the best cost, which is optimal.
 //!
 //! Except for the last level, the last guard of a level accepts all better
 //! costs. Refuting it always shows that the best cost is optimal. The last
@@ -167,10 +234,10 @@ class LevelGuards {
     //! Get the literal of the current guard or 0 if there is none.
     [[nodiscard]] auto literal(MinimizeProgress const &progress) const -> lit_t;
 
-    //! Add the fact necessary to detect refuted guards.
+    //! Add clauses to detect refuted guards and to give up on targets.
     //!
     //! This has to be called before updating the state.
-    [[nodiscard]] auto add_fact(AbstractClauseCreator &cc) const -> bool;
+    [[nodiscard]] auto add_clauses(AbstractClauseCreator &cc, SharedBound &shared, MinimizeState &state) const -> bool;
 
     //! Update the given state to the current assignment and shared bound.
     //!

@@ -541,7 +541,9 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
     //! If levels are optimized one after the other, just the cost on the
     //! current level is restricted.
     [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc) -> bool override {
-        auto const &[bound, version, progress] = solver.minimize_state();
+        auto const &state = solver.minimize_state();
+        auto const &bound = state.bound;
+        auto const &progress = state.progress;
         if (bound.empty()) {
             return true;
         }

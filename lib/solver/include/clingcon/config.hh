@@ -60,6 +60,7 @@ constexpr double DEFAULT_WEIGHT_CONSTRAINT_RATIO{1.0};
 constexpr uint32_t DEFAULT_DISTINCT_LIMIT{1000};
 constexpr uint32_t DEFAULT_TRANSLATE_MINIMIZE{10000};
 constexpr uint32_t DEFAULT_BISECT_MINIMIZE{0};
+constexpr uint32_t DEFAULT_BISECT_EFFORT{1000};
 constexpr bool DEFAULT_SEPARATE_LEVELS{false};
 constexpr bool DEFAULT_CHECK_SOLUTION{true};
 constexpr bool DEFAULT_CHECK_STATE{false};
@@ -112,6 +113,11 @@ class Config {
     CLINGCON_CONFIG(uint32_t, distinct_limit, DEFAULT_DISTINCT_LIMIT)
     CLINGCON_CONFIG(uint32_t, translate_minimize, DEFAULT_TRANSLATE_MINIMIZE)
     CLINGCON_CONFIG(uint32_t, bisect_minimize, DEFAULT_BISECT_MINIMIZE)
+    //! The minimum effort before giving up on a target.
+    //!
+    //! This is not exposed as an option because the limit is adjusted during
+    //! search.
+    CLINGCON_CONFIG(uint32_t, bisect_effort, DEFAULT_BISECT_EFFORT)
     CLINGCON_CONFIG(val_t, min_int, DEFAULT_MIN_INT)
     CLINGCON_CONFIG(val_t, max_int, DEFAULT_MAX_INT)
 

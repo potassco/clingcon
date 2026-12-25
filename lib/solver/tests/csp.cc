@@ -613,11 +613,12 @@ TEST_CASE_METHOD(Fixture, "bisect costs", "[solving]") {
     auto const *str =
         "{ a }. &dom{ 0..1000 } = x. &dom{ 0..1000 } = y. &sum{ x } >= 137 :- a. &sum{ x } >= 137 :- not a. "
         "&sum{ x; y } >= 1000. &minimize{ x@2; y@1 }.";
-    auto solve = [&](uint32_t steps, char const *threads) -> size_t {
-        auto ctl = Clingo::Control{lib, {"0", threads, OPT_STRATEGY}};
+    auto solve = [&](uint32_t steps, char const *threads, uint32_t effort = DEFAULT_BISECT_EFFORT) -> size_t {
+        auto ctl = Clingo::Control{lib, {"0", threads, OPT_STRATEGY, "--learn-explicit"}};
         auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
         prp.config() = make_config(0, 0, 0, 0, 0, 0, 1000, true, false, false);
         prp.config().set_bisect_minimize(steps);
+        prp.config().set_bisect_effort(effort);
         // start with large values
         prp.config().set_sign_value(1001);
         ctl.parse_string(THEORY);
@@ -630,7 +631,7 @@ TEST_CASE_METHOD(Fixture, "bisect costs", "[solving]") {
         ctl.ground();
         size_t num = 0;
         for (int call = 0; call != 2; ++call) {
-            CAPTURE(steps, threads, call);
+            CAPTURE(steps, threads, effort, call);
             auto hnd = SolveEventHandler{prp};
             auto res = ctl.solve({}, std::ref(hnd));
             REQUIRE(res.satisfiable());
@@ -638,22 +639,24 @@ TEST_CASE_METHOD(Fixture, "bisect costs", "[solving]") {
             auto stats = ctl.stats()["user_step"]["Clingcon"];
             REQUIRE(stats["Costs"][0].value() == 137);
             REQUIRE(stats["Costs"][1].value() == 863);
-            // Note: Afterwards, guards might be set to false when backtracking
-            // from models that are found without conflicts.
-            if (call == 0) {
-                num = hnd.models.size();
-            }
+            num = std::max(num, hnd.models.size());
         }
         return num;
     };
-    // the range is halved in each step
-    REQUIRE(solve(std::numeric_limits<uint32_t>::max(), "-t1") < 25);
-    REQUIRE(solve(10, "-t1") < 25);
+    // the steps are doubled and then the range is halved
+    REQUIRE(solve(std::numeric_limits<uint32_t>::max(), "-t1") < 40);
+    REQUIRE(solve(10, "-t1") < 40);
     // continue without bisecting
     auto num = solve(1, "-t1");
-    REQUIRE(num > 25);
+    REQUIRE(num > 40);
     REQUIRE(num < 500);
     solve(3, "-t4");
+    // give up on targets whenever possible
+    for (auto const *threads : {"-t1", "-t4", "-t4,split"}) {
+        for (uint32_t effort : {0, 1, 10}) {
+            solve(std::numeric_limits<uint32_t>::max(), threads, effort);
+        }
+    }
 }
 
 TEST_CASE_METHOD(Fixture, "bisect after constant objective", "[solving]") {

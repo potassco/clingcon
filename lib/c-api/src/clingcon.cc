@@ -280,7 +280,7 @@ class ConfigBisect {
     static auto desc() -> std::string {
         return format("Bisect costs of (untranslated) objectives [", DEFAULT_BISECT_MINIMIZE,
                       "]\n"
-                      "      <n>: refute at most <n> targets per priority\n"
+                      "      <n>: refute or give up at most <n> targets per priority\n"
                       "        0  : disable\n"
                       "        max: no limit\n"
                       "      Note: implies --separate-levels");
