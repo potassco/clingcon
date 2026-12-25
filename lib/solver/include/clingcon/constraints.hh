@@ -176,13 +176,28 @@ class NonlinearConstraint final : public AbstractConstraint {
 //! Literals to optimize the levels of a minimize constraint one after the
 //! other.
 //!
-//! The literals are otherwise unconstrained.
+//! The guards of a level are used one after the other. If a guard is true, the
+//! cost on its level has to be smaller than or equal to a target:
+//!
+//! - The first guards bisect the cost. The target is halfway between the lower
+//!   bound and the best cost and decreases if there is a better cost. Once the
+//!   guard has been refuted, the target plus one is the next lower bound.
+//! - The last guard is only needed if there are further levels. The target is always
+//!   smaller than the best cost. Once the guard has been refuted, the best cost
+//!   is optimal for its level.
+//!
+//! The guards are otherwise unconstrained. Constant levels are always optimal
+//! and do not have guards. The last level is optimized without
+//! guards once all of them have been refuted.
 struct LevelGuards {
-    //! There is one literal for all but the last level.
-    //!
-    //! If a literal is true, the cost on its level has to improve. If it has
-    //! been refuted, the best cost found so far is optimal for its level.
-    std::vector<lit_t> improve;
+    //! The guards for a level.
+    struct Level {
+        std::vector<lit_t> guards; //!< the guards in the order they are used
+        size_t bisect{0};          //!< the number of guards to bisect the cost
+        sum_t lower{0};            //!< a lower bound for the cost
+    };
+    //! The guards for each level.
+    std::vector<Level> levels;
     //! A literal that is added as a tagged fact by each solver.
     //!
     //! All literals up to its decision level hold in the current solve step.
@@ -190,10 +205,10 @@ struct LevelGuards {
     //! the search space, for example, if it is split among threads. Hence,
     //! guards are often not refuted with assumptions or multiple threads. The
     //! remaining levels are then optimized together.
-    lit_t step{0};
+    lit_t fact{0};
 
     //! Check if there are no guards.
-    [[nodiscard]] auto empty() const -> bool { return improve.empty(); }
+    [[nodiscard]] auto empty() const -> bool { return levels.empty(); }
 };
 
 //! Class to capture minimize constraints.
@@ -218,7 +233,7 @@ class MinimizeConstraint final : public AbstractConstraint {
     //! Levels have to be ordered by descending priority. If parameter sort is
     //! true, their pairs are sorted by descending absolute values of their
     //! coefficients. Levels are optimized one after the other if there are
-    //! guards for all but the last level.
+    //! guards.
     [[nodiscard]] static auto create(Levels levels, bool sort, LevelGuards guards = {})
         -> std::unique_ptr<MinimizeConstraint, Destroy> {
         return std::unique_ptr<MinimizeConstraint, Destroy>{
@@ -242,18 +257,21 @@ class MinimizeConstraint final : public AbstractConstraint {
     //! Get the guards to optimize levels one after the other (if enabled).
     [[nodiscard]] auto guards() const -> LevelGuards const & { return guards_; }
 
-    //! Determine which level is currently optimized.
+    //! Get the current guard or 0 if there is none.
+    [[nodiscard]] auto guard(MinimizeProgress const &progress) const -> lit_t;
+
+    //! Update the given state to the current assignment and shared bound.
     //!
-    //! The result is used to propagate the constraint. It has to be determined
-    //! before loading the bound because guards are refuted w.r.t. bounds that
-    //! might not have been loaded yet.
-    [[nodiscard]] auto progress(Clingo::Assignment const &ass) const -> MinimizeProgress;
+    //! Returns true if the state changed.
+    [[nodiscard]] auto update(Clingo::Assignment const &ass, SharedBound &shared, MinimizeState &state) const -> bool;
 
     //! Get the next guard to make true.
     //!
     //! Guards have to be decided before all other literals to optimize levels
-    //! one after the other. The function returns 0 if there is no such guard.
-    [[nodiscard]] auto decide(Clingo::Assignment const &ass) const -> lit_t;
+    //! one after the other. This includes the guards that are not used yet
+    //! because the current level might turn out to be optimal at any time. The
+    //! function returns 0 if there is no such guard.
+    [[nodiscard]] auto decide(Clingo::Assignment const &ass, MinimizeState const &state) const -> lit_t;
 
   private:
     MinimizeConstraint(Levels levels, bool sort, LevelGuards guards);

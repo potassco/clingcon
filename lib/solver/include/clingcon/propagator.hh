@@ -33,6 +33,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -148,11 +149,10 @@ class Propagator final : public Clingo::Heuristic {
         return *minimize_;
     }
 
-    //! Update the guards to optimize the given number of levels one after the
-    //! other.
+    //! Create the guards to optimize the given levels one after the other.
     //!
     //! The result is empty if this is not enabled.
-    auto update_level_guards(InitClauseCreator &cc, size_t levels) -> LevelGuards const &;
+    auto create_level_guards(InitClauseCreator &cc, std::span<MinimizeConstraint::Level const> levels) -> LevelGuards;
 
     //! Removes the minimize constraint from the lookup lists.
     auto remove_minimize() -> UniqueMinimizeConstraint;
@@ -227,7 +227,7 @@ class Propagator final : public Clingo::Heuristic {
     AuxMap aux_map_;                        //!< map from (var, cond) pairs to aux vars
     MinimizeConstraint *minimize_{nullptr}; //!< minimize constraint
     SharedBound minimize_bound_;            //!< bound of the minimize constraint
-    LevelGuards level_guards_;              //!< guards to optimize levels one after the other
+    std::vector<lit_t> guard_literals_;     //!< literals for guards that are reused in later solve steps
     std::optional<Clingo::Logger> logger_;  //!< logger to warn once per step about mixed objectives
     bool show_{false};                      //!< whether there is a show statement
 };

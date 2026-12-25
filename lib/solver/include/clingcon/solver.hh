@@ -61,6 +61,7 @@ class SharedBound {
     void reset() {
         version_ = 0;
         bound_.clear();
+        targets_.clear();
     }
 
     //! Require costs to be strictly smaller than the given one.
@@ -92,18 +93,64 @@ class SharedBound {
         return true;
     }
 
+    //! Get the current target for bisecting the cost on a level.
+    //!
+    //! The target is halfway between the lower bound and the largest improving
+    //! cost at the time it is calculated. All threads get the same target for
+    //! the same step, which only decreases if a better cost falls below it.
+    //! There must be a bound.
+    auto bisect(size_t level, size_t step, sum_t lower) -> sum_t {
+        std::scoped_lock lock{mutex_};
+        auto upper = improving_cost(bound_, level);
+        targets_.resize(bound_.size());
+        auto &targets = targets_[level];
+        if (targets.size() <= step) {
+            targets.resize(step + 1, std::numeric_limits<sum_t>::max());
+        }
+        if (targets[step] > upper) {
+            targets[step] = lower < upper ? midpoint(lower, upper) : upper;
+        }
+        return targets[step];
+    }
+
+    //! Get the largest cost that improves on the given level.
+    [[nodiscard]] static auto improving_cost(CostVec const &bound, size_t level) -> sum_t {
+        // Note: The bound of the last level is already smaller than its cost.
+        return bound[level] - (level + 1 < bound.size() ? 1 : 0);
+    }
+
   private:
     mutable std::mutex mutex_;
     std::atomic<uint64_t> version_{0};
     CostVec bound_;
+    std::vector<CostVec> targets_;
 };
 
 //! The progress when optimizing levels one after the other.
 struct MinimizeProgress {
-    size_t optimal{0};   //!< the number of levels known to be optimal
-    bool improve{false}; //!< whether the next level has to improve
+    size_t level{0}; //!< the current level; all levels before are optimal
+    size_t step{0};  //!< the index of the current guard of the level
+    //! A lower bound for the cost on the current level.
+    sum_t lower{std::numeric_limits<sum_t>::min()};
+    //! An upper bound for the cost on the current level.
+    //!
+    //! It only holds if the current guard is true and is unset otherwise.
+    std::optional<sum_t> upper;
 
     friend auto operator==(MinimizeProgress const &a, MinimizeProgress const &b) -> bool = default;
+};
+
+//! Thread specific state of the minimize constraint.
+struct MinimizeState {
+    //! Current bound of the minimize constraint.
+    //!
+    //! There is one value per level of the constraint. It is empty if there is
+    //! no bound yet.
+    CostVec bound;
+    //! The version of the bound. See SharedBound::load.
+    uint64_t version{0};
+    //! The progress when optimizing levels one after the other.
+    MinimizeProgress progress;
 };
 
 class Solver;
@@ -597,18 +644,12 @@ class Solver {
     //! where a model has been found.
     [[nodiscard]] auto get_value(var_t var) const -> val_t;
 
-    //! Get the current bound of the minimize constraint.
-    //!
-    //! There is one value per level of the constraint. The result is empty if
-    //! there is no bound yet.
-    [[nodiscard]] auto minimize_bound() const -> CostVec const & { return minimize_bound_; }
+    //! Get the state of the minimize constraint.
+    [[nodiscard]] auto minimize_state() -> MinimizeState & { return minimize_state_; }
 
-    //! Get the progress when optimizing levels one after the other.
-    [[nodiscard]] auto minimize_progress() const -> MinimizeProgress const & { return minimize_progress_; }
-
-    //! Update the bound and progress of the minimize constraint in this state.
-    void update_minimize(AbstractConstraint &constraint, level_t level, SharedBound const &bound,
-                         MinimizeProgress progress);
+    //! Propagate the minimize constraint if its state changed or if it might not
+    //! have been propagated on the given level.
+    void update_minimize(AbstractConstraint &constraint, level_t level, bool changed);
 
     //! Watch the given variable notifying given constraint state on changes.
     //!
@@ -871,12 +912,8 @@ class Solver {
     uint32_t split_last_{0};
     //! Offset to speed up Solver::simplify.
     uint32_t trail_offset_{0};
-    //! Current bound of the minimize constraint (if any).
-    CostVec minimize_bound_;
-    //! The version of the bound. See SharedBound::load.
-    uint64_t minimize_version_{0};
-    //! The progress when optimizing levels one after the other.
-    MinimizeProgress minimize_progress_;
+    //! State of the minimize constraint.
+    MinimizeState minimize_state_;
     //! The minimize constraint might not have been fully propagated below this
     //! level. See Solver::update_minimize.
     level_t minimize_level_{0};

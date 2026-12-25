@@ -129,8 +129,11 @@ inline auto create_configs(val_t min_int = Clingcon::DEFAULT_MIN_INT, val_t max_
     constexpr uint32_t o = std::numeric_limits<uint32_t>::max();
     auto separate = make_config(0, 0, 0, 0, 0, min_int, max_int, true, false, false);
     separate.separate_levels = true;
+    auto bisect = make_config(0, 0, 0, 0, 0, min_int, max_int, true, false, false);
+    bisect.set_bisect_minimize(3);
     return {
         separate,                                                          // optimize levels one after the other
+        bisect,                                                            // bisect costs
         make_config(0, 0, 0, 0, 0, min_int, max_int, false, false, false), // basic
         make_config(0, 0, 0, 0, 0, min_int, max_int, true, false, false),  // sort constraints
         make_config(0, f, m, m, o, min_int, max_int, true, false, false),  // translate

@@ -299,9 +299,7 @@ void Solver::copy_state(Solver const &master) {
     split_last_ = master.split_last_;
     trail_offset_ = master.trail_offset_;
     minimize_level_ = master.minimize_level_;
-    minimize_bound_ = master.minimize_bound_;
-    minimize_version_ = master.minimize_version_;
-    minimize_progress_ = master.minimize_progress_;
+    minimize_state_ = master.minimize_state_;
 
     // copy var states and lookups
     var2vs_ = master.var2vs_;
@@ -335,11 +333,8 @@ auto Solver::add_variable(val_t min_int, val_t max_int) -> var_t {
     return idx;
 }
 
-void Solver::update_minimize(AbstractConstraint &constraint, level_t level, SharedBound const &bound,
-                             MinimizeProgress progress) {
-    bool changed = std::exchange(minimize_progress_, progress) != progress;
-    changed = bound.load(minimize_version_, minimize_bound_) || changed;
-    if (!minimize_bound_.empty() && (changed || level < minimize_level_)) {
+void Solver::update_minimize(AbstractConstraint &constraint, level_t level, bool changed) {
+    if (!minimize_state_.bound.empty() && (changed || level < minimize_level_)) {
         minimize_level_ = level;
         Level::mark_todo(*this, constraint_state(constraint));
     }
@@ -877,9 +872,7 @@ void Solver::update() {
     }
 
     // reset minimize state
-    minimize_bound_.clear();
-    minimize_version_ = 0;
-    minimize_progress_ = {};
+    minimize_state_ = {};
     minimize_level_ = 0;
 
     // remove solve step local variables from litmap_

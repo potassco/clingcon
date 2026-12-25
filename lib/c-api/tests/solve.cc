@@ -403,6 +403,7 @@ TEST_CASE_METHOD(Fixture, "solving task-assignment", "[clingo]") {
     cfg["clingcon.translate_distinct"] = "2";
     cfg["clingcon.translate_opt"] = "0";
     cfg["clingcon.separate_levels"] = on_off;
+    cfg["clingcon.bisect_opt"] = "3";
     cfg["clingcon.add_order_clauses"] = on_off;
     cfg["clingcon.min_int"] = "-1000";
     cfg["clingcon.max_int"] = "1000";
@@ -437,6 +438,7 @@ TEST_CASE_METHOD(Fixture, "configuration values", "[clingo]") {
     check("clingcon.translate_pb", "0.5", "0.5");
     check("clingcon.translate_distinct", "11", "11");
     check("clingcon.translate_opt", "12", "12");
+    check("clingcon.bisect_opt", "3", "3");
     check("clingcon.min_int", "-13", "-13");
     check("clingcon.max_int", "14", "14");
     check("clingcon.order_heuristic", "max-chain", "max-chain");

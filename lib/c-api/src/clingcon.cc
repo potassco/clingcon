@@ -265,6 +265,31 @@ class ConfigOpt {
     Config *cfg_;
 };
 
+class ConfigBisect {
+  public:
+    explicit ConfigBisect(Config &cfg) : cfg_{&cfg} {}
+
+    void set(std::string_view value) { cfg_->set_bisect_minimize(parse_num<uint32_t>(value)); }
+
+    [[nodiscard]] auto get() const -> std::optional<std::string> {
+        std::ostringstream out;
+        out << cfg_->bisect_minimize();
+        return std::move(out).str();
+    }
+
+    static auto desc() -> std::string {
+        return format("Bisect costs of (untranslated) objectives [", DEFAULT_BISECT_MINIMIZE,
+                      "]\n"
+                      "      <n>: refute at most <n> targets per priority\n"
+                      "        0  : disable\n"
+                      "        max: no limit\n"
+                      "      Note: implies --separate-levels");
+    }
+
+  private:
+    Config *cfg_;
+};
+
 class ConfigHeuristic {
   public:
     explicit ConfigHeuristic(Config &cfg) : cfg_{&cfg} {}
@@ -604,6 +629,7 @@ struct clingcon_theory {
             cnf.add("clingcon.translate_opt", ConfigOpt::desc(), ConfigOpt{theory_cfg});
             cnf.add("clingcon.add_order_clauses", desc_order(), ConfigBool{theory_cfg.add_order_clauses});
             cnf.add("clingcon.separate_levels", desc_levels(), ConfigBool{theory_cfg.separate_levels});
+            cnf.add("clingcon.bisect_opt", ConfigBisect::desc(), ConfigBisect{theory_cfg});
             cnf.add("clingcon.min_int", ConfigMin::desc(), ConfigMin{theory_cfg});
             cnf.add("clingcon.max_int", ConfigMax::desc(), ConfigMax{theory_cfg});
             cnf.add("clingcon.check_solution", desc_solution(), ConfigBool{theory_cfg.check_solution});
@@ -684,6 +710,7 @@ struct clingcon_theory {
 
             // propagation
             opts.add_flag(group, "separate-levels", desc_levels(), config.separate_levels);
+            opts.add(group, "bisect-opt", ConfigBisect::desc(), parser<ConfigBisect>(config), false, "<n>");
             opts.add(group, "order-heuristic", ConfigHeuristic::desc(), parser_thread<ConfigHeuristic>(config), true);
             opts.add(group, "sign-value", ConfigSign::desc(), parser_thread<ConfigSign>(config), true);
             opts.add(group, "refine-reasons", ConfigReason::desc(), parser_thread<ConfigReason>(config), true);

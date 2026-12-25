@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <functional>
 #include <map>
 #include <sstream>
@@ -177,16 +178,17 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
                 elems.emplace_back(safe_inv(adjust), INVALID_VAR);
             }
         }
-        auto const &guards = propagator_.update_level_guards(cc_, minimize_elems_.size());
         // simplify minimize
-        if (!minimize_elems_.empty()) {
-            MinimizeConstraint::Levels levels;
-            for (auto &[priority, elems] : minimize_elems_) {
-                auto adjust = simplify(elems, true);
-                check_range_(elems);
-                levels.push_back({priority, adjust, std::move(elems)});
-            }
-            minimize_ = MinimizeConstraint::create(std::move(levels), propagator_.config().sort_constraints, guards);
+        MinimizeConstraint::Levels levels;
+        for (auto &[priority, elems] : minimize_elems_) {
+            auto adjust = simplify(elems, true);
+            check_range_(elems);
+            levels.push_back({priority, adjust, std::move(elems)});
+        }
+        auto guards = propagator_.create_level_guards(cc_, levels);
+        if (!levels.empty()) {
+            minimize_ =
+                MinimizeConstraint::create(std::move(levels), propagator_.config().sort_constraints, std::move(guards));
         }
 
         return std::move(minimize_);
@@ -573,12 +575,12 @@ void Propagator::do_check(Clingo::Assignment ass, Clingo::PropagateControl contr
     ControlClauseCreator cc{ass, control, solver.statistics()};
 
     if (minimize_ != nullptr) {
-        auto step = minimize_->guards().step;
-        if (step != 0 && !ass.is_true(step) && !cc.add_clause({{step}}, Clingo::ClauseFlags::tag)) {
+        auto fact = minimize_->guards().fact;
+        if (fact != 0 && !ass.is_true(fact) && !cc.add_clause({{fact}}, Clingo::ClauseFlags::tag)) {
             return;
         }
-        auto progress = minimize_->progress(ass);
-        solver.update_minimize(*minimize_, dl, minimize_bound_, progress);
+        auto changed = minimize_->update(ass, minimize_bound_, solver.minimize_state());
+        solver.update_minimize(*minimize_, dl, changed);
     }
 
     if (!solver.check(cc, config_.check_state)) {
@@ -600,12 +602,13 @@ void Propagator::do_undo(Clingo::Assignment assignment, [[maybe_unused]] Clingo:
 }
 
 auto Propagator::do_decide(Clingo::Assignment assign, lit_t fallback) -> lit_t {
+    auto &solver = solver_(assign.thread_id());
     if (minimize_ != nullptr) {
-        if (auto guard = minimize_->decide(assign); guard != 0) {
+        if (auto guard = minimize_->decide(assign, solver.minimize_state()); guard != 0) {
             return guard;
         }
     }
-    return solver_(assign.thread_id()).decide(assign, fallback);
+    return solver.decide(assign, fallback);
 }
 
 auto Propagator::shown(var_t var) const -> bool {
@@ -646,41 +649,65 @@ void Propagator::add_minimize_(UniqueMinimizeConstraint minimize) {
     add_constraint_(std::move(minimize));
 }
 
-auto Propagator::update_level_guards(InitClauseCreator &cc, size_t levels) -> LevelGuards const & {
-    auto enabled = config_.separate_levels && levels > 1 && !master_().translate_minimize();
-    auto &[improve, step] = level_guards_;
-    // Note: Unused guards are fixed to not duplicate solutions.
-    auto fix = [&cc](lit_t guard) -> void {
-        if (guard != 0) {
-            static_cast<void>(cc.add_clause({{-guard}}));
+auto Propagator::create_level_guards(InitClauseCreator &cc, std::span<MinimizeConstraint::Level const> levels)
+    -> LevelGuards {
+    LevelGuards ret;
+    if (!config_.guard_levels() || master_().translate_minimize()) {
+        levels = {};
+    }
+
+    // Determine the number of guards. The last level is optimized without
+    // guards after bisecting it and constant levels are always optimal.
+    size_t num = 0;
+    for (auto const &level : levels) {
+        sum_t lower = 0;
+        sum_t upper = 0;
+        for (auto [co, var] : level.co_vars) {
+            auto const &vs = master_().var_state(var);
+            lower += static_cast<sum_t>(co) * (co > 0 ? vs.lower_bound() : vs.upper_bound());
+            upper += static_cast<sum_t>(co) * (co > 0 ? vs.upper_bound() : vs.lower_bound());
         }
-    };
-    auto num = enabled ? levels - 1 : 0;
-    for (; improve.size() > num; improve.pop_back()) {
-        fix(improve.back());
+        // Note: There are at most upper - lower improving costs, which are
+        // halved in each step.
+        auto steps = std::bit_width(static_cast<uint64_t>(upper - lower));
+        auto bisect = std::min<size_t>(config_.bisect_minimize(), static_cast<size_t>(steps));
+        auto last = &level == &levels.back();
+        auto size = level.co_vars.empty() ? 0 : bisect + (last ? 0 : 1);
+        ret.levels.push_back({.guards = std::vector<lit_t>(size, 0), .bisect = bisect, .lower = lower});
+        num += size;
     }
-    if (!enabled) {
-        fix(std::exchange(step, 0));
-        return level_guards_;
+    if (num > 0) {
+        // add a literal for the tagged fact
+        ++num;
     }
-    // Note: Guards are reused if possible. This works because their truth
+
+    // Note: Unused literals are fixed to not duplicate solutions.
+    for (; guard_literals_.size() > num; guard_literals_.pop_back()) {
+        static_cast<void>(cc.add_clause({{-guard_literals_.back()}}));
+    }
+    if (num == 0) {
+        return {};
+    }
+
+    // Note: Literals are reused if possible. This works because their truth
     // values usually just hold in the solve step in which they were derived.
-    auto update = [&cc](lit_t &guard) -> bool {
-        if (guard == 0 || cc.assignment().is_fixed(guard)) {
-            guard = cc.add_literal();
-            return true;
-        }
-        return false;
-    };
-    improve.resize(num, 0);
-    for (auto &guard : improve) {
-        if (update(guard)) {
-            cc.add_watch(guard);
-            cc.add_watch(-guard);
+    guard_literals_.resize(num, 0);
+    for (auto &lit : guard_literals_) {
+        if (lit == 0 || cc.assignment().is_fixed(lit)) {
+            lit = cc.add_literal();
+            cc.add_watch(lit);
+            cc.add_watch(-lit);
         }
     }
-    update(step);
-    return level_guards_;
+
+    ret.fact = guard_literals_.back();
+    auto it = guard_literals_.begin();
+    for (auto &level : ret.levels) {
+        for (auto &lit : level.guards) {
+            lit = *it++;
+        }
+    }
+    return ret;
 }
 
 auto Propagator::remove_minimize() -> UniqueMinimizeConstraint {

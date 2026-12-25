@@ -608,6 +608,79 @@ TEST_CASE_METHOD(Fixture, "separate levels", "[solving]") {
     }
 }
 
+TEST_CASE_METHOD(Fixture, "bisect costs", "[solving]") {
+    // the lower bound is only found by search
+    auto const *str =
+        "{ a }. &dom{ 0..1000 } = x. &dom{ 0..1000 } = y. &sum{ x } >= 137 :- a. &sum{ x } >= 137 :- not a. "
+        "&sum{ x; y } >= 1000. &minimize{ x@2; y@1 }.";
+    auto solve = [&](uint32_t steps, char const *threads) -> size_t {
+        auto ctl = Clingo::Control{lib, {"0", threads, OPT_STRATEGY}};
+        auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
+        prp.config() = make_config(0, 0, 0, 0, 0, 0, 1000, true, false, false);
+        prp.config().set_bisect_minimize(steps);
+        // start with large values
+        prp.config().set_sign_value(1001);
+        ctl.parse_string(THEORY);
+        auto prg = Clingo::AST::Program{lib};
+        auto state = RewriteState{};
+        Clingo::AST::parse(lib, str, [&](auto const &stm) -> auto {
+            transform(lib, stm, state, [&](Clingo::AST::Node const &stm) -> auto { prg.add(stm); }, true);
+        });
+        ctl.join(prg);
+        ctl.ground();
+        size_t num = 0;
+        for (int call = 0; call != 2; ++call) {
+            CAPTURE(steps, threads, call);
+            auto hnd = SolveEventHandler{prp};
+            auto res = ctl.solve({}, std::ref(hnd));
+            REQUIRE(res.satisfiable());
+            REQUIRE(res.exhausted());
+            auto stats = ctl.stats()["user_step"]["Clingcon"];
+            REQUIRE(stats["Costs"][0].value() == 137);
+            REQUIRE(stats["Costs"][1].value() == 863);
+            // Note: Afterwards, guards might be set to false when backtracking
+            // from models that are found without conflicts.
+            if (call == 0) {
+                num = hnd.models.size();
+            }
+        }
+        return num;
+    };
+    // the range is halved in each step
+    REQUIRE(solve(std::numeric_limits<uint32_t>::max(), "-t1") < 25);
+    REQUIRE(solve(10, "-t1") < 25);
+    // continue without bisecting
+    auto num = solve(1, "-t1");
+    REQUIRE(num > 25);
+    REQUIRE(num < 500);
+    solve(3, "-t4");
+}
+
+TEST_CASE_METHOD(Fixture, "bisect after constant objective", "[solving]") {
+    // the constant objective must not be translated
+    auto ctl = Clingo::Control{lib, {"0", OPT_STRATEGY}};
+    auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
+    prp.config() = make_config(0, 0, 0, 0, 1000, 0, 5, true, false, false);
+    prp.config().set_bisect_minimize(2);
+    ctl.parse_string(THEORY);
+    auto prg = Clingo::AST::Program{lib};
+    auto state = RewriteState{};
+    auto const *str = "&sum{ x; y } >= 7. &minimize{ x-x@1 }. #program extend. &minimize{ x@2; y@1 }.";
+    Clingo::AST::parse(lib, str, [&](auto const &stm) -> auto {
+        transform(lib, stm, state, [&](Clingo::AST::Node const &stm) -> auto { prg.add(stm); }, true);
+    });
+    ctl.join(prg);
+    for (auto const *part : {"base", "extend"}) {
+        ctl.ground({{part, {}}});
+        auto hnd = SolveEventHandler{prp};
+        REQUIRE(ctl.solve({}, std::ref(hnd)).satisfiable());
+        REQUIRE(prp.has_minimize());
+    }
+    auto stats = ctl.stats()["user_step"]["Clingcon"];
+    REQUIRE(stats["Costs"][0].value() == 2);
+    REQUIRE(stats["Costs"][1].value() == 5);
+}
+
 TEST_CASE_METHOD(Fixture, "priorities multi-shot", "[solving]") {
     for (auto [translate, separate] : {std::pair{0U, false}, {0U, true}, {1000U, false}}) {
         for (auto const *threads : {"-t1", "-t4"}) {
