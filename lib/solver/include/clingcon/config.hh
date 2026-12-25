@@ -49,6 +49,13 @@ enum class OptScheme : uint8_t {
     Bisect, //!< additionally select targets to bisect costs
 };
 
+//! How to choose the signs of order literals to obtain small costs.
+enum class SignMinimize : uint8_t {
+    None,   //!< do not consider objectives
+    Direct, //!< prefer small costs for variables in objectives
+    Follow, //!< additionally follow constraints to other variables
+};
+
 //! Limit for the effort to reach or refute a target when bisecting costs.
 //!
 //! The effort is the number of checks. The limit is relative to the average
@@ -80,7 +87,7 @@ constexpr uint32_t DEFAULT_TRANSLATE_MINIMIZE{10000};
 constexpr OptScheme DEFAULT_OPT_SCHEME{OptScheme::Joint};
 constexpr double DEFAULT_TARGET_FACTOR{2};
 constexpr TargetLimit DEFAULT_TARGET_LIMIT{};
-constexpr bool DEFAULT_SIGN_MINIMIZE{true};
+constexpr SignMinimize DEFAULT_SIGN_MINIMIZE{SignMinimize::Direct};
 constexpr bool DEFAULT_CHECK_SOLUTION{true};
 constexpr bool DEFAULT_CHECK_STATE{false};
 constexpr bool DEFAULT_ADD_ORDER_CLAUSES{false};
@@ -147,7 +154,7 @@ class Config {
     //! The limit when to give up on targets.
     TargetLimit target_limit{DEFAULT_TARGET_LIMIT};
     //! Prefer small costs when choosing the signs of order literals.
-    bool sign_minimize{DEFAULT_SIGN_MINIMIZE};
+    SignMinimize sign_minimize{DEFAULT_SIGN_MINIMIZE};
     bool check_solution{DEFAULT_CHECK_SOLUTION};
     bool check_state{DEFAULT_CHECK_STATE};
     // NOLINTEND(cppcoreguidelines-non-private-member-variables-in-classes)

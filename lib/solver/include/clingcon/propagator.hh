@@ -26,6 +26,7 @@
 #define CLINGCON_PROPAGATOR_H
 
 #include <clingcon/constraints.hh>
+#include <clingcon/preferences.hh>
 #include <clingcon/solver.hh>
 
 #include <clingo/solve.hh>
@@ -93,8 +94,11 @@ class Propagator final : public Clingo::Heuristic {
     //! Show variables with the given signature.
     void show_signature(std::string_view name, size_t arity);
 
-    //! Set the preferred values of the given variable.
-    void set_preference(var_t var, Preference preference);
+    //! Set the preferred values of variables.
+    //!
+    //! Depending on the configuration, the preferences are extended by
+    //! following constraints first.
+    void set_preferences(PreferenceVec preferences);
 
     //! Add a domain for the given variable.
     [[nodiscard]] auto add_dom(AbstractClauseCreator &cc, lit_t lit, var_t var, IntervalSet<val_t> const &domain)

@@ -8,6 +8,7 @@ set(header-group-clingcon
     "include/clingcon/lexicographic.hh"
     "include/clingcon/objective.hh"
     "include/clingcon/parsing.hh"
+    "include/clingcon/preferences.hh"
     "include/clingcon/propagator.hh"
     "include/clingcon/solver.hh"
     "include/clingcon/statistics.hh"
@@ -26,6 +27,7 @@ set(source-group
     "src/nonlinear.cc"
     "src/objective.cc"
     "src/parsing.cc"
+    "src/preferences.cc"
     "src/propagator.cc"
     "src/solver.cc")
 source_group("${ide_source_group}" FILES ${source-group})
@@ -43,6 +45,7 @@ set(test-group
     "tests/money.cc"
     "tests/objective.cc"
     "tests/parsing.cc"
+    "tests/preferences.cc"
     "tests/solve.hh"
     "tests/solver.cc"
     "tests/types.cc")

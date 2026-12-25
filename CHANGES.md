@@ -16,7 +16,7 @@
 - add option `--opt-scheme` to optimize the priorities of an objective one after the other and to bisect costs
 - add option `--opt-limit` to configure when to give up on targets when bisecting costs
 - report how many targets are reached, refuted, and given up for each priority when bisecting costs in the statistics (`Targets`)
-- prefer values with small costs for variables in objectives (`--sign-opt`)
+- prefer values with small costs for variables in objectives and optionally also follow constraints (`--sign-opt`)
 - select `--enum-mode=user` in the `clingcon` application when optimizing, which often speeds up the search for objectives that are not translated
 - report costs in the statistics as array `Costs` with one value per priority (replaces `Cost`)
 - translate small objectives by default (`--translate-opt=10000`); their costs are printed as `Optimization` instead of `Cost`

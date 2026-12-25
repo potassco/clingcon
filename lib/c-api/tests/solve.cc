@@ -458,7 +458,7 @@ TEST_CASE_METHOD(Fixture, "configuration values", "[clingo]") {
     for (auto const *key :
          {"clingcon.shift_constraints", "clingcon.sort_constraints", "clingcon.literals_only",
           "clingcon.add_order_clauses", "clingcon.check_solution", "clingcon.check_state", "clingcon.refine_reasons",
-          "clingcon.refine_introduce", "clingcon.propagate_chain", "clingcon.split_all", "clingcon.sign_opt"}) {
+          "clingcon.refine_introduce", "clingcon.propagate_chain", "clingcon.split_all"}) {
         check(key, "no", "no");
         check(key, "yes", "yes");
     }
@@ -484,6 +484,9 @@ TEST_CASE_METHOD(Fixture, "configuration values", "[clingo]") {
     check("clingcon.max_int", "14", "14");
     check("clingcon.order_heuristic", "max-chain", "max-chain");
     check("clingcon.order_heuristic", "no", "none");
+    check("clingcon.sign_opt", "no", "no");
+    check("clingcon.sign_opt", "direct", "direct");
+    check("clingcon.sign_opt", "follow", "follow");
     check("clingcon.sign_value", "+", "+");
     check("clingcon.sign_value", "-", "-");
     check("clingcon.sign_value", "15", "15");

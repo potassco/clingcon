@@ -177,7 +177,7 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
     //! happen after all elements of the objective have been added.
     [[nodiscard]] auto finish() -> bool {
         simplify_minimize_();
-        if (propagator_.config().sign_minimize) {
+        if (propagator_.config().sign_minimize != SignMinimize::None) {
             prefer_small_costs_();
         }
         return std::ranges::all_of(
@@ -238,11 +238,16 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
     //!
     //! Variables on multiple levels follow the one with the highest priority.
     void prefer_small_costs_() {
+        PreferenceVec preferences;
         for (auto const &level : levels_ | std::views::reverse) {
             for (auto [co, var] : level.co_vars) {
-                propagator_.set_preference(var, co > 0 ? Preference::Small : Preference::Large);
+                if (var >= preferences.size()) {
+                    preferences.resize(var + 1, Preference::None);
+                }
+                preferences[var] = co > 0 ? Preference::Small : Preference::Large;
             }
         }
+        propagator_.set_preferences(std::move(preferences));
     }
 
     //! Check that differences between values of the sum are representable.
@@ -463,8 +468,17 @@ auto Propagator::add_simple(AbstractClauseCreator &cc, lit_t clit, val_t co, var
     return master_().add_simple(cc, clit, co, var, rhs, strict);
 }
 
-void Propagator::set_preference(var_t var, Preference preference) {
-    master_().var_state(var).set_preference(preference);
+void Propagator::set_preferences(PreferenceVec preferences) {
+    if (config_.sign_minimize == SignMinimize::Follow && !preferences.empty()) {
+        follow_constraints(constraints_, preferences);
+    }
+    for (var_t var = 0; var != preferences.size(); ++var) {
+        // Note: Preferences from previous steps are kept because constraints
+        // that have been translated cannot be followed anymore.
+        if (preferences[var] != Preference::None) {
+            master_().var_state(var).set_preference(preferences[var]);
+        }
+    }
 }
 
 void Propagator::add_constraint_(UniqueConstraint constraint) {

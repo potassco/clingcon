@@ -450,6 +450,34 @@ auto parse_bool(std::string_view value) -> bool {
     throw std::invalid_argument("invalid boolean value");
 }
 
+class ConfigSignOpt {
+  public:
+    explicit ConfigSignOpt(Config &cfg) : cfg_{&cfg} {}
+
+    void set(std::string_view value) { cfg_->sign_minimize = map_.from_string(value); }
+
+    [[nodiscard]] auto get() const -> std::optional<std::string_view> { return map_.to_string(cfg_->sign_minimize); }
+
+    static auto desc() {
+        return format("Prefer signs of order literals leading to small costs [", map_.to_string(DEFAULT_SIGN_MINIMIZE),
+                      "]\n"
+                      "      <arg>: {no|direct|follow}\n"
+                      "        no    : do not consider objectives\n"
+                      "        direct: consider variables in objectives\n"
+                      "        follow: also follow sum constraints to other variables\n"
+                      "      Note: takes precedence over --sign-value");
+    }
+
+  private:
+    static constexpr auto map_ = make_enum_string_map<SignMinimize>({
+        {"no", SignMinimize::None},
+        {"direct", SignMinimize::Direct},
+        {"follow", SignMinimize::Follow},
+    });
+
+    Config *cfg_;
+};
+
 class ConfigReason {
   public:
     explicit ConfigReason(Config &cfg) : cfg_{&cfg} {}
@@ -621,11 +649,6 @@ auto desc_order() {
                   "]");
 }
 
-auto desc_sign_opt() {
-    return format("Prefer values with small costs for variables in objectives [", flag_str(DEFAULT_SIGN_MINIMIZE),
-                  "]\n      Note: takes precedence over --sign-value");
-}
-
 auto desc_solution() {
     return format("Verify solutions [", flag_str(DEFAULT_CHECK_SOLUTION), "]");
 }
@@ -712,7 +735,7 @@ struct clingcon_theory {
             cnf.add("clingcon.check_state", desc_state(), ConfigBool{theory_cfg.check_state});
             cnf.add("clingcon.order_heuristic", ConfigHeuristic::desc(), ConfigHeuristic{theory_cfg});
             cnf.add("clingcon.sign_value", ConfigSign::desc(), ConfigSign{theory_cfg});
-            cnf.add("clingcon.sign_opt", desc_sign_opt(), ConfigBool{theory_cfg.sign_minimize});
+            cnf.add("clingcon.sign_opt", ConfigSignOpt::desc(), ConfigSignOpt{theory_cfg});
             cnf.add("clingcon.refine_reasons", ConfigReason::desc(), ConfigReason{theory_cfg});
             cnf.add("clingcon.refine_introduce", ConfigIntroduce::desc(), ConfigIntroduce{theory_cfg});
             cnf.add("clingcon.propagate_chain", ConfigChain::desc(), ConfigChain{theory_cfg});
@@ -834,7 +857,7 @@ struct clingcon_theory {
                      "<n>[,<f>[,<g>]]");
             opts.add(group, "order-heuristic", ConfigHeuristic::desc(), parser_thread<ConfigHeuristic>(config), true);
             opts.add(group, "sign-value", ConfigSign::desc(), parser_thread<ConfigSign>(config), true);
-            opts.add_flag(group, "sign-opt", desc_sign_opt(), config.sign_minimize);
+            opts.add(group, "sign-opt", ConfigSignOpt::desc(), parser<ConfigSignOpt>(config));
             opts.add(group, "refine-reasons", ConfigReason::desc(), parser_thread<ConfigReason>(config), true);
             opts.add(group, "refine-introduce", ConfigIntroduce::desc(), parser_thread<ConfigIntroduce>(config), true);
             opts.add(group, "propagate-chain", ConfigChain::desc(), parser_thread<ConfigChain>(config), true);

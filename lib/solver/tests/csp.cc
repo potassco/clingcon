@@ -566,7 +566,7 @@ TEST_CASE_METHOD(Fixture, "priorities", "[solving]") {
 
 TEST_CASE_METHOD(Fixture, "prefer small costs", "[solving]") {
     // return the first solution
-    auto solve = [this](std::string const &str, bool sign_minimize) -> std::string {
+    auto solve = [this](std::string const &str, SignMinimize sign_minimize = SignMinimize::Direct) -> std::string {
         auto ctl = Clingo::Control{lib, {"1", "--rand-freq=0"}};
         auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
         prp.config() = make_config(0, 0, 0, 0, 0, -9, 9, true, false, false);
@@ -584,16 +584,19 @@ TEST_CASE_METHOD(Fixture, "prefer small costs", "[solving]") {
         return hnd.models.at(0);
     };
     std::string const base = "&dom{ -9..9 } = x. &dom{ -9..9 } = y. ";
-    REQUIRE(solve(base + "&minimize{ x; -2*y }.", false) == "x=0 y=0");
-    REQUIRE(solve(base + "&minimize{ x; -2*y }.", true) == "x=-9 y=9");
-    REQUIRE(solve(base + "&maximize{ x }.", true) == "x=9 y=0");
+    REQUIRE(solve(base + "&minimize{ x; -2*y }.", SignMinimize::None) == "x=0 y=0");
+    REQUIRE(solve(base + "&minimize{ x; -2*y }.") == "x=-9 y=9");
+    REQUIRE(solve(base + "&maximize{ x }.") == "x=9 y=0");
     // the highest priority counts
-    REQUIRE(solve(base + "&minimize{ x@1; y@1; -1*x@2 }.", true) == "x=9 y=-9");
+    REQUIRE(solve(base + "&minimize{ x@1; y@1; -1*x@2 }.") == "x=9 y=-9");
     // the preferences are based on the simplified objective
-    REQUIRE(solve(base + "&minimize{ x; -2*x }.", true) == "x=9 y=0");
-    REQUIRE(solve(base + "&minimize{ x@2; -1*x@2; -1*x@1 }.", true) == "x=9 y=0");
+    REQUIRE(solve(base + "&minimize{ x; -2*x }.") == "x=9 y=0");
+    REQUIRE(solve(base + "&minimize{ x@2; -1*x@2; -1*x@1 }.") == "x=9 y=0");
     // literals for thresholds in the program are considered too
-    REQUIRE(solve(base + "{ b }. &sum{ x } <= 5 :- b. &maximize{ x }.", true) == "x=9 y=0");
+    REQUIRE(solve(base + "{ b }. &sum{ x } <= 5 :- b. &maximize{ x }.") == "x=9 y=0");
+    // follow constraints
+    auto const *total = "&dom{ -9..9 } = z. &sum{ x; -1*y } >= z. &maximize{ z }.";
+    REQUIRE(solve(base + total, SignMinimize::Follow) == "x=9 y=-9 z=9");
 }
 
 TEST_CASE_METHOD(Fixture, "separate levels", "[solving]") {
@@ -602,7 +605,7 @@ TEST_CASE_METHOD(Fixture, "separate levels", "[solving]") {
     prp.config() = make_config(0, 0, 0, 0, 0, 0, 9, true, false, false);
     prp.config().opt_scheme = OptScheme::Levels;
     // start with large values
-    prp.config().sign_minimize = false;
+    prp.config().sign_minimize = SignMinimize::None;
     prp.config().set_sign_value(10);
     ctl.parse_string(THEORY);
     auto prg = Clingo::AST::Program{lib};
@@ -654,7 +657,7 @@ TEST_CASE_METHOD(Fixture, "bisect costs", "[solving]") {
         prp.config().target_factor = factor;
         prp.config().target_limit = limit;
         // start with large values
-        prp.config().sign_minimize = false;
+        prp.config().sign_minimize = SignMinimize::None;
         prp.config().set_sign_value(1001);
         ctl.parse_string(THEORY);
         auto prg = Clingo::AST::Program{lib};
