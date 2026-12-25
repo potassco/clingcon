@@ -68,8 +68,8 @@ enum class TargetScheme : uint8_t {
 //! to the difficulty of the problem.
 class TargetSelector {
   public:
-    //! Create a selector that does not give up below the given effort.
-    explicit TargetSelector(uint64_t min_effort) : min_effort_{min_effort} {}
+    //! Create a selector with the given limit for giving up.
+    explicit TargetSelector(TargetLimit const &limit) : limit_{limit} {}
 
     //! Select a target between the lower bound and the largest better cost.
     //!
@@ -86,7 +86,7 @@ class TargetSelector {
     void give_up(sum_t target, sum_t upper);
 
   private:
-    uint64_t min_effort_;  //!< minimum effort before giving up
+    TargetLimit limit_;    //!< limit for giving up
     sum_t distance_{1};    //!< the number of better costs to skip plus one
     double effort_{0};     //!< average effort to reach a target
     uint32_t failures_{0}; //!< number of targets given up in a row
@@ -95,10 +95,10 @@ class TargetSelector {
 //! Bound of the minimize constraint shared between threads.
 class SharedBound {
   public:
-    //! Remove the bound and set the minimum effort before giving up on targets.
+    //! Remove the bound and set the limit for giving up on targets.
     //!
     //! This function must not be called during search.
-    void reset(uint64_t min_effort = DEFAULT_BISECT_EFFORT);
+    void reset(TargetLimit const &limit = DEFAULT_TARGET_LIMIT);
 
     //! Require costs to be strictly smaller than the given one.
     //!
@@ -163,7 +163,7 @@ class SharedBound {
 
     mutable std::mutex mutex_;
     std::atomic<uint64_t> version_{0};
-    uint64_t min_effort_{DEFAULT_BISECT_EFFORT};
+    TargetLimit limit_{DEFAULT_TARGET_LIMIT};
     CostVec bound_;
     std::vector<Targets> targets_;
 };

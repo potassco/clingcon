@@ -128,9 +128,10 @@ inline auto create_configs(val_t min_int = Clingcon::DEFAULT_MIN_INT, val_t max_
     constexpr uint64_t f = static_cast<uint64_t>(m) * 10;
     constexpr uint32_t o = std::numeric_limits<uint32_t>::max();
     auto separate = make_config(0, 0, 0, 0, 0, min_int, max_int, true, false, false);
-    separate.separate_levels = true;
+    separate.opt_scheme = OptScheme::Levels;
     auto bisect = make_config(0, 0, 0, 0, 0, min_int, max_int, true, false, false);
-    bisect.set_bisect_minimize(3);
+    bisect.opt_scheme = OptScheme::Bisect;
+    bisect.target_factor = 0.5;
     return {
         separate,                                                          // optimize levels one after the other
         bisect,                                                            // bisect costs

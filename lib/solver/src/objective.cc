@@ -33,19 +33,6 @@
 
 namespace Clingcon {
 
-namespace {
-
-//! The effort before giving up relative to the average effort to reach targets.
-constexpr double EFFORT_FACTOR = 3;
-//! The factor to increase the effort with for targets given up in a row.
-constexpr double EFFORT_GROWTH = 1.5;
-//! The number of guards relative to the number of steps to bisect a range.
-//!
-//! The additional guards are for targets that are given up.
-constexpr size_t GUARD_FACTOR = 2;
-
-} // namespace
-
 auto TargetSelector::select(sum_t lower, sum_t upper) const -> sum_t {
     return lower < upper ? std::max(midpoint(lower, upper), upper - (distance_ - 1)) : upper;
 }
@@ -61,8 +48,8 @@ void TargetSelector::reached(uint64_t effort) {
 }
 
 auto TargetSelector::exhausted(uint64_t effort) const -> bool {
-    return static_cast<double>(effort) >=
-           std::max(static_cast<double>(min_effort_), EFFORT_FACTOR * effort_) * std::pow(EFFORT_GROWTH, failures_);
+    return static_cast<double>(effort) >= std::max(static_cast<double>(limit_.min_effort), limit_.factor * effort_) *
+                                              std::pow(limit_.growth, failures_);
 }
 
 void TargetSelector::give_up(sum_t target, sum_t upper) {
@@ -71,8 +58,8 @@ void TargetSelector::give_up(sum_t target, sum_t upper) {
     ++failures_;
 }
 
-void SharedBound::reset(uint64_t min_effort) {
-    min_effort_ = min_effort;
+void SharedBound::reset(TargetLimit const &limit) {
+    limit_ = limit;
     version_ = 0;
     bound_.clear();
     targets_.clear();
@@ -103,7 +90,7 @@ auto SharedBound::load(uint64_t &version, CostVec &bound) const -> bool {
 auto SharedBound::target(size_t level, size_t step, TargetScheme scheme, sum_t lower, uint64_t effort) -> sum_t {
     std::scoped_lock lock{mutex_};
     auto upper = improving_cost(bound_, level);
-    targets_.resize(bound_.size(), Targets{.steps = {}, .selector = TargetSelector{min_effort_}, .reached = 0});
+    targets_.resize(bound_.size(), Targets{.steps = {}, .selector = TargetSelector{limit_}, .reached = 0});
     auto &[steps, selector, reached] = targets_[level];
     auto is_new = steps.size() <= step;
     if (is_new) {
@@ -178,9 +165,10 @@ LevelGuards::LevelGuards(Config const &config, InitClauseCreator &cc, std::span<
             // target at least halves them because targets are never below the
             // middle.
             auto range = static_cast<uint64_t>(upper - lower);
-            guards.resize(
-                std::min<size_t>(config.bisect_minimize(), GUARD_FACTOR * static_cast<size_t>(std::bit_width(range))),
-                {0, TargetScheme::Bisect});
+            if (config.opt_scheme == OptScheme::Bisect) {
+                guards.resize(static_cast<size_t>(std::ceil(config.target_factor * std::bit_width(range))),
+                              {0, TargetScheme::Bisect});
+            }
             if (range > 0 && levels_.size() < costs.size()) {
                 guards.push_back({0, TargetScheme::Linear});
             }

@@ -431,8 +431,7 @@ TEST_CASE_METHOD(Fixture, "solving task-assignment", "[clingo]") {
     cfg["clingcon.translate_pb"] = "1.5";
     cfg["clingcon.translate_distinct"] = "2";
     cfg["clingcon.translate_opt"] = "0";
-    cfg["clingcon.separate_levels"] = on_off;
-    cfg["clingcon.bisect_opt"] = "3";
+    cfg["clingcon.opt_scheme"] = GENERATE("joint", "bisect,0.5");
     cfg["clingcon.add_order_clauses"] = on_off;
     cfg["clingcon.min_int"] = "-1000";
     cfg["clingcon.max_int"] = "1000";
@@ -456,10 +455,10 @@ TEST_CASE_METHOD(Fixture, "configuration values", "[clingo]") {
         cfg[key] = value;
         REQUIRE(cfg[key].value() == expected);
     };
-    for (auto const *key : {"clingcon.shift_constraints", "clingcon.sort_constraints", "clingcon.literals_only",
-                            "clingcon.add_order_clauses", "clingcon.check_solution", "clingcon.check_state",
-                            "clingcon.refine_reasons", "clingcon.refine_introduce", "clingcon.propagate_chain",
-                            "clingcon.split_all", "clingcon.separate_levels", "clingcon.sign_opt"}) {
+    for (auto const *key :
+         {"clingcon.shift_constraints", "clingcon.sort_constraints", "clingcon.literals_only",
+          "clingcon.add_order_clauses", "clingcon.check_solution", "clingcon.check_state", "clingcon.refine_reasons",
+          "clingcon.refine_introduce", "clingcon.propagate_chain", "clingcon.split_all", "clingcon.sign_opt"}) {
         check(key, "no", "no");
         check(key, "yes", "yes");
     }
@@ -467,7 +466,20 @@ TEST_CASE_METHOD(Fixture, "configuration values", "[clingo]") {
     check("clingcon.translate_pb", "0.5", "0.5");
     check("clingcon.translate_distinct", "11", "11");
     check("clingcon.translate_opt", "12", "12");
-    check("clingcon.bisect_opt", "3", "3");
+    check("clingcon.opt_scheme", "levels", "levels");
+    check("clingcon.opt_scheme", "bisect,0.5", "bisect,0.5");
+    check("clingcon.opt_scheme", "bisect", "bisect,2");
+    check("clingcon.opt_scheme", "joint", "joint");
+    check("clingcon.opt_limit", "10,2.5,1", "10,2.5,1");
+    check("clingcon.opt_limit", "10,2", "10,2,1.5");
+    check("clingcon.opt_limit", "10", "10,3,1.5");
+    for (auto const *value : {"levels,1", "bisect,-1", "bisect,", "bisect,1001", "bisect,1,1", "x"}) {
+        REQUIRE_THROWS(cfg["clingcon.opt_scheme"] = value);
+    }
+    for (auto const *value : {"", "x", "1,", "1,-1", "1,1,0.5", "1,1,1,1", "1,1,1,"}) {
+        CAPTURE(value);
+        REQUIRE_THROWS(cfg["clingcon.opt_limit"] = value);
+    }
     check("clingcon.min_int", "-13", "-13");
     check("clingcon.max_int", "14", "14");
     check("clingcon.order_heuristic", "max-chain", "max-chain");

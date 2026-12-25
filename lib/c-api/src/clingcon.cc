@@ -266,28 +266,103 @@ class ConfigOpt {
     Config *cfg_;
 };
 
-class ConfigBisect {
+class ConfigOptScheme {
   public:
-    explicit ConfigBisect(Config &cfg) : cfg_{&cfg} {}
+    explicit ConfigOptScheme(Config &cfg) : cfg_{&cfg} {}
 
-    void set(std::string_view value) { cfg_->set_bisect_minimize(parse_num<uint32_t>(value)); }
+    void set(std::string_view value) {
+        auto comma = value.find(',');
+        auto scheme = map_.from_string(value.substr(0, comma));
+        auto factor = DEFAULT_TARGET_FACTOR;
+        if (comma != std::string_view::npos) {
+            if (scheme != OptScheme::Bisect) {
+                throw std::invalid_argument("invalid argument");
+            }
+            factor = parse_num<double>(value.substr(comma + 1), 0, MAX_FACTOR);
+        }
+        cfg_->opt_scheme = scheme;
+        cfg_->target_factor = factor;
+    }
 
     [[nodiscard]] auto get() const -> std::optional<std::string> {
         std::ostringstream out;
-        out << cfg_->bisect_minimize();
+        out << map_.to_string(cfg_->opt_scheme);
+        if (cfg_->opt_scheme == OptScheme::Bisect) {
+            out << "," << cfg_->target_factor;
+        }
         return std::move(out).str();
     }
 
     static auto desc() -> std::string {
-        return format("Bisect costs of (untranslated) objectives [", DEFAULT_BISECT_MINIMIZE,
+        return format("Configure how to optimize objectives [", map_.to_string(DEFAULT_OPT_SCHEME),
                       "]\n"
-                      "      <n>: refute or give up at most <n> targets per priority\n"
-                      "        0  : disable\n"
-                      "        max: no limit\n"
-                      "      Note: implies --separate-levels");
+                      "      <arg>: {joint|levels|bisect[,<f>]}\n"
+                      "        joint : optimize all priorities together\n"
+                      "        levels: optimize priorities one after the other\n"
+                      "        bisect: like levels but also bisect costs\n"
+                      "          <f>: number of targets relative to steps to bisect costs [",
+                      DEFAULT_TARGET_FACTOR,
+                      "]\n"
+                      "      Note: objectives are only translated with joint");
     }
 
   private:
+    //! Limit for the factor to not introduce too many literals.
+    static constexpr double MAX_FACTOR = 1000;
+    static constexpr auto map_ = make_enum_string_map<OptScheme>({
+        {"joint", OptScheme::Joint},
+        {"levels", OptScheme::Levels},
+        {"bisect", OptScheme::Bisect},
+    });
+
+    Config *cfg_;
+};
+
+class ConfigOptLimit {
+  public:
+    explicit ConfigOptLimit(Config &cfg) : cfg_{&cfg} {}
+
+    void set(std::string_view value) {
+        auto limit = DEFAULT_TARGET_LIMIT;
+        auto next = [&value]() -> std::optional<std::string_view> {
+            if (value.data() == nullptr) {
+                return std::nullopt;
+            }
+            auto comma = value.find(',');
+            auto res = value.substr(0, comma);
+            value = comma != std::string_view::npos ? value.substr(comma + 1) : std::string_view{};
+            return res;
+        };
+        limit.min_effort = parse_num<uint32_t>(next().value_or(""));
+        if (auto factor = next()) {
+            limit.factor = parse_num<double>(*factor, 0);
+        }
+        if (auto growth = next()) {
+            limit.growth = parse_num<double>(*growth, 1);
+        }
+        if (next()) {
+            throw std::invalid_argument("invalid argument");
+        }
+        cfg_->target_limit = limit;
+    }
+
+    [[nodiscard]] auto get() const -> std::optional<std::string> { return to_string_(cfg_->target_limit); }
+
+    static auto desc() -> std::string {
+        return format("Limit the number of checks per target when bisecting costs [", to_string_(DEFAULT_TARGET_LIMIT),
+                      "]\n"
+                      "      <n>: minimum number of checks before giving up\n"
+                      "      <f>: limit relative to the average to reach targets\n"
+                      "      <g>: growth of the limit for targets given up in a row");
+    }
+
+  private:
+    static auto to_string_(TargetLimit const &limit) -> std::string {
+        std::ostringstream out;
+        out << limit.min_effort << "," << limit.factor << "," << limit.growth;
+        return std::move(out).str();
+    }
+
     Config *cfg_;
 };
 
@@ -546,11 +621,6 @@ auto desc_order() {
                   "]");
 }
 
-auto desc_levels() {
-    return format("Optimize priorities of (untranslated) objectives one after the other [",
-                  flag_str(DEFAULT_SEPARATE_LEVELS), "]");
-}
-
 auto desc_sign_opt() {
     return format("Prefer values with small costs for variables in objectives [", flag_str(DEFAULT_SIGN_MINIMIZE),
                   "]\n      Note: takes precedence over --sign-value");
@@ -634,8 +704,8 @@ struct clingcon_theory {
             cnf.add("clingcon.translate_distinct", ConfigDistinct::desc(), ConfigDistinct{theory_cfg});
             cnf.add("clingcon.translate_opt", ConfigOpt::desc(), ConfigOpt{theory_cfg});
             cnf.add("clingcon.add_order_clauses", desc_order(), ConfigBool{theory_cfg.add_order_clauses});
-            cnf.add("clingcon.separate_levels", desc_levels(), ConfigBool{theory_cfg.separate_levels});
-            cnf.add("clingcon.bisect_opt", ConfigBisect::desc(), ConfigBisect{theory_cfg});
+            cnf.add("clingcon.opt_scheme", ConfigOptScheme::desc(), ConfigOptScheme{theory_cfg});
+            cnf.add("clingcon.opt_limit", ConfigOptLimit::desc(), ConfigOptLimit{theory_cfg});
             cnf.add("clingcon.min_int", ConfigMin::desc(), ConfigMin{theory_cfg});
             cnf.add("clingcon.max_int", ConfigMax::desc(), ConfigMax{theory_cfg});
             cnf.add("clingcon.check_solution", desc_solution(), ConfigBool{theory_cfg.check_solution});
@@ -759,8 +829,9 @@ struct clingcon_theory {
             opts.add_flag(group, "add-order-clauses", desc_order(), config.add_order_clauses);
 
             // propagation
-            opts.add_flag(group, "separate-levels", desc_levels(), config.separate_levels);
-            opts.add(group, "bisect-opt", ConfigBisect::desc(), parser<ConfigBisect>(config), false, "<n>");
+            opts.add(group, "opt-scheme", ConfigOptScheme::desc(), parser<ConfigOptScheme>(config));
+            opts.add(group, "opt-limit", ConfigOptLimit::desc(), parser<ConfigOptLimit>(config), false,
+                     "<n>[,<f>[,<g>]]");
             opts.add(group, "order-heuristic", ConfigHeuristic::desc(), parser_thread<ConfigHeuristic>(config), true);
             opts.add(group, "sign-value", ConfigSign::desc(), parser_thread<ConfigSign>(config), true);
             opts.add_flag(group, "sign-opt", desc_sign_opt(), config.sign_minimize);

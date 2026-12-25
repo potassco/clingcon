@@ -31,7 +31,7 @@ using namespace Clingcon;
 // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers)
 
 TEST_CASE("target selector", "[objective]") {
-    TargetSelector sel{10};
+    TargetSelector sel{{.min_effort = 10}};
     // the distance is doubled until the range is bisected
     REQUIRE(sel.select(0, 100) == 100);
     sel.reached(10);
@@ -65,7 +65,7 @@ TEST_CASE("target selector effort", "[objective]") {
         }
         return effort;
     };
-    TargetSelector sel{10};
+    TargetSelector sel{{.min_effort = 10}};
     auto initial = limit(sel);
     REQUIRE(initial == 10);
     // the limit grows with targets given up in a row

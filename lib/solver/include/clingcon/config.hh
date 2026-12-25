@@ -42,6 +42,24 @@ namespace Clingcon {
 // NOLINTNEXTLINE
 enum class Heuristic : val_t { None, MaxChain };
 
+//! Schemes to optimize objectives that are not translated.
+enum class OptScheme : uint8_t {
+    Joint,  //!< optimize all priorities together
+    Levels, //!< optimize priorities one after the other
+    Bisect, //!< additionally select targets to bisect costs
+};
+
+//! Limit for the effort to reach or refute a target when bisecting costs.
+//!
+//! The effort is the number of checks. The limit is relative to the average
+//! effort to reach previous targets and grows with each target that is given up
+//! in a row.
+struct TargetLimit {
+    uint32_t min_effort{1000}; //!< minimum effort before giving up
+    double factor{3};          //!< the limit relative to the average effort
+    double growth{1.5};        //!< growth of the limit for targets given up in a row
+};
+
 // defaults for solver config
 constexpr val_t DEFAULT_SIGN_VALUE{0};
 constexpr bool DEFAULT_SPLIT_ALL{false};
@@ -59,9 +77,9 @@ constexpr bool DEFAULT_LITERALS_ONLY{false};
 constexpr double DEFAULT_WEIGHT_CONSTRAINT_RATIO{1.0};
 constexpr uint32_t DEFAULT_DISTINCT_LIMIT{1000};
 constexpr uint32_t DEFAULT_TRANSLATE_MINIMIZE{10000};
-constexpr uint32_t DEFAULT_BISECT_MINIMIZE{0};
-constexpr uint32_t DEFAULT_BISECT_EFFORT{1000};
-constexpr bool DEFAULT_SEPARATE_LEVELS{false};
+constexpr OptScheme DEFAULT_OPT_SCHEME{OptScheme::Joint};
+constexpr double DEFAULT_TARGET_FACTOR{2};
+constexpr TargetLimit DEFAULT_TARGET_LIMIT{};
 constexpr bool DEFAULT_SIGN_MINIMIZE{true};
 constexpr bool DEFAULT_CHECK_SOLUTION{true};
 constexpr bool DEFAULT_CHECK_STATE{false};
@@ -113,12 +131,6 @@ class Config {
     CLINGCON_CONFIG(uint64_t, clause_limit, DEFAULT_CLAUSE_LIMIT)
     CLINGCON_CONFIG(uint32_t, distinct_limit, DEFAULT_DISTINCT_LIMIT)
     CLINGCON_CONFIG(uint32_t, translate_minimize, DEFAULT_TRANSLATE_MINIMIZE)
-    CLINGCON_CONFIG(uint32_t, bisect_minimize, DEFAULT_BISECT_MINIMIZE)
-    //! The minimum effort before giving up on a target.
-    //!
-    //! This is not exposed as an option because the limit is adjusted during
-    //! search.
-    CLINGCON_CONFIG(uint32_t, bisect_effort, DEFAULT_BISECT_EFFORT)
     CLINGCON_CONFIG(val_t, min_int, DEFAULT_MIN_INT)
     CLINGCON_CONFIG(val_t, max_int, DEFAULT_MAX_INT)
 
@@ -126,7 +138,14 @@ class Config {
     bool sort_constraints{DEFAULT_SORT_CONSTRAINTS};
     bool literals_only{DEFAULT_LITERALS_ONLY};
     bool add_order_clauses{DEFAULT_ADD_ORDER_CLAUSES};
-    bool separate_levels{DEFAULT_SEPARATE_LEVELS};
+    //! The scheme to optimize objectives that are not translated.
+    OptScheme opt_scheme{DEFAULT_OPT_SCHEME};
+    //! The number of targets relative to the steps needed to bisect the costs.
+    //!
+    //! More than one target per step is useful because targets can be given up.
+    double target_factor{DEFAULT_TARGET_FACTOR};
+    //! The limit when to give up on targets.
+    TargetLimit target_limit{DEFAULT_TARGET_LIMIT};
     //! Prefer small costs when choosing the signs of order literals.
     bool sign_minimize{DEFAULT_SIGN_MINIMIZE};
     bool check_solution{DEFAULT_CHECK_SOLUTION};
@@ -136,7 +155,7 @@ class Config {
     [[nodiscard]] auto size() const -> size_t { return solver_configs_.size(); }
 
     //! Check if the levels of objectives are optimized one after the other.
-    [[nodiscard]] auto guard_levels() const -> bool { return separate_levels || bisect_minimize() > 0; }
+    [[nodiscard]] auto guard_levels() const -> bool { return opt_scheme != OptScheme::Joint; }
 
     //! Check if the propagator has to take part in decisions.
     [[nodiscard]] auto has_heuristic() const -> bool {

@@ -488,7 +488,7 @@ void Propagator::do_init(Clingo::Assignment assignment, Clingo::PropagateInit in
     auto had_minimize = minimize != nullptr;
 
     // remove solve step local bounds, solve step local literals, and fixed literals
-    minimize_bound_.reset(config_.bisect_effort());
+    minimize_bound_.reset(config_.target_limit);
     for (auto &solver : solvers_) {
         solver.update();
     }
