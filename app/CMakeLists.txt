@@ -51,6 +51,8 @@ if(CLINGCON_BUILD_TESTS)
     add_app_test(n-queens 30 "Models +: 4" "${examples}/n-queens/encoding.lp" -c n=6 0)
     add_app_test(priorities 30 "Cost: 14@2 3@1[\r\n]+SATISFIABLE"
         "${examples}/priorities/encoding.lp" 0 --translate-opt=0)
+    add_app_test(priorities-separate 30 "Cost: 14@2 3@1[\r\n]+SATISFIABLE"
+        "${examples}/priorities/encoding.lp" 0 --separate-levels)
     add_app_test(priorities-translate 30 "Optimization: 14@2 3@1[\r\n]+OPTIMUM FOUND"
         "${examples}/priorities/encoding.lp" 0)
     add_app_test(send-more-money 30 "d=7 e=5 m=1 n=6 o=0 r=8 s=9 y=2.*Models +: 1"

@@ -59,6 +59,7 @@ constexpr bool DEFAULT_LITERALS_ONLY{false};
 constexpr double DEFAULT_WEIGHT_CONSTRAINT_RATIO{1.0};
 constexpr uint32_t DEFAULT_DISTINCT_LIMIT{1000};
 constexpr uint32_t DEFAULT_TRANSLATE_MINIMIZE{10000};
+constexpr bool DEFAULT_SEPARATE_LEVELS{false};
 constexpr bool DEFAULT_CHECK_SOLUTION{true};
 constexpr bool DEFAULT_CHECK_STATE{false};
 constexpr bool DEFAULT_ADD_ORDER_CLAUSES{false};
@@ -116,14 +117,17 @@ class Config {
     bool sort_constraints{DEFAULT_SORT_CONSTRAINTS};
     bool literals_only{DEFAULT_LITERALS_ONLY};
     bool add_order_clauses{DEFAULT_ADD_ORDER_CLAUSES};
+    bool separate_levels{DEFAULT_SEPARATE_LEVELS};
     bool check_solution{DEFAULT_CHECK_SOLUTION};
     bool check_state{DEFAULT_CHECK_STATE};
     // NOLINTEND(cppcoreguidelines-non-private-member-variables-in-classes)
 
     [[nodiscard]] auto size() const -> size_t { return solver_configs_.size(); }
 
+    //! Check if the propagator has to take part in decisions.
     [[nodiscard]] auto has_heuristic() const -> bool {
-        return heuristic_ != Heuristic::None || std::ranges::any_of(solver_configs_, [](auto const &cfg) -> auto {
+        return separate_levels || heuristic_ != Heuristic::None ||
+               std::ranges::any_of(solver_configs_, [](auto const &cfg) -> auto {
                    return cfg.heuristic && cfg.heuristic != Heuristic::None;
                });
     }

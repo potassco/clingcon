@@ -173,6 +173,29 @@ class NonlinearConstraint final : public AbstractConstraint {
     var_t var_z_;
 };
 
+//! Literals to optimize the levels of a minimize constraint one after the
+//! other.
+//!
+//! The literals are otherwise unconstrained.
+struct LevelGuards {
+    //! There is one literal for all but the last level.
+    //!
+    //! If a literal is true, the cost on its level has to improve. If it has
+    //! been refuted, the best cost found so far is optimal for its level.
+    std::vector<lit_t> improve;
+    //! A literal that is added as a tagged fact by each solver.
+    //!
+    //! All literals up to its decision level hold in the current solve step.
+    //! Literals on higher levels might depend on assumptions about a part of
+    //! the search space, for example, if it is split among threads. Hence,
+    //! guards are often not refuted with assumptions or multiple threads. The
+    //! remaining levels are then optimized together.
+    lit_t step{0};
+
+    //! Check if there are no guards.
+    [[nodiscard]] auto empty() const -> bool { return improve.empty(); }
+};
+
 //! Class to capture minimize constraints.
 //!
 //! The cost of a solution is a vector with one value for each level. Costs are
@@ -194,9 +217,12 @@ class MinimizeConstraint final : public AbstractConstraint {
     //!
     //! Levels have to be ordered by descending priority. If parameter sort is
     //! true, their pairs are sorted by descending absolute values of their
-    //! coefficients.
-    [[nodiscard]] static auto create(Levels levels, bool sort) -> std::unique_ptr<MinimizeConstraint, Destroy> {
-        return std::unique_ptr<MinimizeConstraint, Destroy>{new MinimizeConstraint(std::move(levels), sort)};
+    //! coefficients. Levels are optimized one after the other if there are
+    //! guards for all but the last level.
+    [[nodiscard]] static auto create(Levels levels, bool sort, LevelGuards guards = {})
+        -> std::unique_ptr<MinimizeConstraint, Destroy> {
+        return std::unique_ptr<MinimizeConstraint, Destroy>{
+            new MinimizeConstraint(std::move(levels), sort, std::move(guards))};
     }
 
     //! Create thread specific state for the constraint.
@@ -213,8 +239,24 @@ class MinimizeConstraint final : public AbstractConstraint {
     //! The sum is only available if there is more than one level.
     [[nodiscard]] auto lex_co_vars() const -> LexCoVarVec const & { return lex_co_vars_; }
 
+    //! Get the guards to optimize levels one after the other (if enabled).
+    [[nodiscard]] auto guards() const -> LevelGuards const & { return guards_; }
+
+    //! Determine which level is currently optimized.
+    //!
+    //! The result is used to propagate the constraint. It has to be determined
+    //! before loading the bound because guards are refuted w.r.t. bounds that
+    //! might not have been loaded yet.
+    [[nodiscard]] auto progress(Clingo::Assignment const &ass) const -> MinimizeProgress;
+
+    //! Get the next guard to make true.
+    //!
+    //! Guards have to be decided before all other literals to optimize levels
+    //! one after the other. The function returns 0 if there is no such guard.
+    [[nodiscard]] auto decide(Clingo::Assignment const &ass) const -> lit_t;
+
   private:
-    MinimizeConstraint(Levels levels, bool sort);
+    MinimizeConstraint(Levels levels, bool sort, LevelGuards guards);
 
     //! Combine the levels into one sum with coefficient vectors.
     void combine_levels_(bool sort);
@@ -225,6 +267,8 @@ class MinimizeConstraint final : public AbstractConstraint {
     std::vector<LexCoefficient::Term> lex_terms_;
     //! The sum over all levels.
     LexCoVarVec lex_co_vars_;
+    //! The guards to optimize levels one after the other.
+    LevelGuards guards_;
 };
 
 //! Class to capture terms of form `a_0*x_0 + ... + a_n * x_n + fixed` in

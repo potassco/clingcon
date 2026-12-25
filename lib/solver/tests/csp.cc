@@ -564,13 +564,58 @@ TEST_CASE_METHOD(Fixture, "priorities", "[solving]") {
                   "&minimize{ 300000000*x@3; 300000000*y@2; 300000000*z@1 }.") == S({"x=0 y=2 z=3"}));
 }
 
+TEST_CASE_METHOD(Fixture, "separate levels", "[solving]") {
+    auto ctl = Clingo::Control{lib, {"0", "--rand-freq=0"}};
+    auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
+    prp.config() = make_config(0, 0, 0, 0, 0, 0, 9, true, false, false);
+    prp.config().separate_levels = true;
+    // start with large values
+    prp.config().set_sign_value(10);
+    ctl.parse_string(THEORY);
+    auto prg = Clingo::AST::Program{lib};
+    auto state = RewriteState{};
+    auto const *str = "&sum{ x; y } >= 7. &sum{ x; z } >= 9. &sum{ y; -1*z } >= -5. &sum{ x } >= 2. "
+                      "&minimize{ x@3; y@2; z@1 }.";
+    Clingo::AST::parse(lib, str, [&](auto const &stm) -> auto {
+        transform(lib, stm, state, [&](Clingo::AST::Node const &stm) -> auto { prg.add(stm); }, true);
+    });
+    ctl.join(prg);
+    ctl.ground();
+
+    // Note: Levels are also optimized one after the other in later solve calls.
+    for (int call = 0; call != 2; ++call) {
+        CAPTURE(call);
+        auto hnd = SolveEventHandler{prp};
+        auto res = ctl.solve({}, std::ref(hnd));
+        REQUIRE(res.satisfiable());
+        REQUIRE(res.exhausted());
+        REQUIRE(hnd.models.back() == "x=2 y=5 z=7");
+        // a level only changes if the ones with higher priorities are optimal
+        auto value = [](std::string const &model, size_t level) -> char { return model.at((4 * level) + 2); };
+        size_t level = 0;
+        for (size_t i = 1; i < hnd.models.size(); ++i) {
+            auto const &a = hnd.models[i - 1];
+            auto const &b = hnd.models[i];
+            CAPTURE(a, b);
+            while (level < 3 && value(a, level) == value(b, level)) {
+                REQUIRE(value(a, level) == value(hnd.models.back(), level));
+                ++level;
+            }
+            REQUIRE(level < 3);
+            REQUIRE(value(b, level) < value(a, level));
+        }
+        REQUIRE(hnd.models.size() > 3);
+    }
+}
+
 TEST_CASE_METHOD(Fixture, "priorities multi-shot", "[solving]") {
-    for (uint32_t translate : {0, 1000}) {
+    for (auto [translate, separate] : {std::pair{0U, false}, {0U, true}, {1000U, false}}) {
         for (auto const *threads : {"-t1", "-t4"}) {
-            CAPTURE(translate, threads);
+            CAPTURE(translate, separate, threads);
             auto ctl = Clingo::Control{lib, {"0", threads, OPT_STRATEGY}};
             auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
             prp.config() = make_config(0, 0, 0, 0, translate, 0, 5, true, false, false);
+            prp.config().separate_levels = separate;
             ctl.parse_string(THEORY);
 
             auto prg = Clingo::AST::Program{lib};

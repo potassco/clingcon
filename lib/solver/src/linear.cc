@@ -521,9 +521,12 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
     using LinearConstraintState::LinearConstraintState;
 
     void attach(Solver &solver) override {
-        if (single_level_()) {
-            for (auto [co, var] : constraint_.levels().front().co_vars) {
-                solver.add_var_watch(var, co, *this);
+        // Note: If there are guards, levels are also propagated on their own.
+        if (single_level_() || !constraint_.guards().empty()) {
+            for (auto const &level : constraint_.levels()) {
+                for (auto [co, var] : level.co_vars) {
+                    solver.add_var_watch(var, co, *this);
+                }
             }
         } else {
             for (auto [co, var] : constraint_.lex_co_vars()) {
@@ -534,12 +537,18 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
 
     //! Ensure that the cost is lexicographically smaller than or equal to the
     //! current bound (if there is any).
+    //!
+    //! If levels are optimized one after the other, just the current level has
+    //! to improve.
     [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc) -> bool override {
         auto const &bound = solver.minimize_bound();
         if (bound.empty()) {
             return true;
         }
         assert(bound.size() == constraint_.levels().size());
+        if (auto [optimal, improve] = solver.minimize_progress(); optimal > 0 || improve) {
+            return propagate_level_(solver, cc, bound, optimal, improve);
+        }
         return single_level_() ? propagate_bound_(solver, cc, constraint_.levels().front().co_vars, bound.front())
                                : propagate_bound_(solver, cc, constraint_.lex_co_vars(), bound);
     }
@@ -560,6 +569,11 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
     //! Either all levels are translated or none.
     [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc,
                                  [[maybe_unused]] ConstraintVec &added) -> Translation override {
+
+        // Note: Clasp optimizes all levels at once.
+        if (!constraint_.guards().empty()) {
+            return Translation::keep;
+        }
 
         // Note: Once enabled, the objective always has to be translated.
         bool translate = config.translate_minimize() == std::numeric_limits<uint32_t>::max() ||
@@ -591,19 +605,52 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
     //! Check if the cost is an integer.
     [[nodiscard]] auto single_level_() const -> bool { return constraint_.levels().size() == 1; }
 
+    //! Propagate the levels one after the other.
+    //!
+    //! The first levels are known to be optimal. The next level has to improve
+    //! if its guard is true. The last level always has to improve.
+    [[nodiscard]] auto propagate_level_(Solver &solver, AbstractClauseCreator &cc, CostVec const &bound, size_t optimal,
+                                        bool improve) const -> bool {
+        auto const &levels = constraint_.levels();
+        auto const &guards = constraint_.guards().improve;
+        // the guards that are the reason for the bound of the current level
+        std::vector<lit_t> reason;
+        for (size_t i = 0; i != optimal; ++i) {
+            if (!propagate_bound_(solver, cc, levels[i].co_vars, bound[i], reason)) {
+                return false;
+            }
+            reason.emplace_back(guards[i]);
+        }
+        // Note: The bound of the last level is already smaller than its cost.
+        if (optimal == guards.size()) {
+            return propagate_bound_(solver, cc, levels[optimal].co_vars, bound[optimal], reason);
+        }
+        if (improve) {
+            reason.emplace_back(-guards[optimal]);
+            return propagate_bound_(solver, cc, levels[optimal].co_vars, bound[optimal] - 1, reason);
+        }
+        // the guard has not been decided yet
+        return propagate_bound_(solver, cc, constraint_.lex_co_vars(), bound);
+    }
+
     //! Propagate the given upper bound of the sum over the given elements.
+    //!
+    //! The guards are added to all clauses.
     template <class E, class S>
-    [[nodiscard]] static auto propagate_bound_(Solver &solver, AbstractClauseCreator &cc, E const &elements, S slack)
-        -> bool {
+    [[nodiscard]] static auto propagate_bound_(Solver &solver, AbstractClauseCreator &cc, E const &elements, S slack,
+                                               std::span<lit_t const> guards = {}) -> bool {
         for (auto [co, var] : elements) {
             with_view(solver.var_state(var), co,
                       [&slack](auto view, auto co) -> void { add_multiple(slack, co, -view.lower()); });
         }
         if (is_negative(slack)) {
             auto &reason = solver.temp_reason();
+            reason.insert(reason.end(), guards.begin(), guards.end());
             return add_reason_(solver, cc, elements, std::move(slack), reason) && add_clause_(cc, reason);
         }
-        return propagate_(solver, cc, elements, slack, []([[maybe_unused]] std::vector<lit_t> &reason) -> void {});
+        return propagate_(solver, cc, elements, slack, [guards](std::vector<lit_t> &reason) -> void {
+            reason.insert(reason.end(), guards.begin(), guards.end());
+        });
     }
 
     //! Get the number of literals required to translate the minimize constraint.
@@ -635,7 +682,9 @@ auto SumConstraint::create_state() -> UniqueConstraintState {
     return UniqueConstraintState{new SumConstraintState{*this}};
 }
 
-MinimizeConstraint::MinimizeConstraint(Levels levels, bool sort) : levels_{std::move(levels)} {
+MinimizeConstraint::MinimizeConstraint(Levels levels, bool sort, LevelGuards guards)
+    : levels_{std::move(levels)}, guards_{std::move(guards)} {
+    assert(guards_.empty() || guards_.improve.size() + 1 == levels_.size());
     assert(std::ranges::is_sorted(levels_, std::greater{}, &Level::priority));
     if (sort) {
         for (auto &level : levels_) {
@@ -672,6 +721,24 @@ void MinimizeConstraint::combine_levels_(bool sort) {
             return key(a.first) < key(b.first);
         });
     }
+}
+
+auto MinimizeConstraint::progress(Clingo::Assignment const &ass) const -> MinimizeProgress {
+    auto const &[improve, step] = guards_;
+    if (improve.empty()) {
+        return {};
+    }
+    auto level = ass.is_true(step) ? ass.level(step) : 0;
+    assert(level <= 1);
+    auto it = std::ranges::find_if_not(
+        improve, [&ass, level](lit_t guard) -> bool { return ass.is_false(guard) && ass.level(guard) <= level; });
+    return {static_cast<size_t>(it - improve.begin()), it != improve.end() && ass.is_true(*it)};
+}
+
+auto MinimizeConstraint::decide(Clingo::Assignment const &ass) const -> lit_t {
+    auto const &improve = guards_.improve;
+    auto it = std::ranges::find_if_not(improve, [&ass](lit_t guard) -> bool { return ass.is_false(guard); });
+    return it != improve.end() && !ass.is_true(*it) ? *it : 0;
 }
 
 auto MinimizeConstraint::create_state() -> UniqueConstraintState {

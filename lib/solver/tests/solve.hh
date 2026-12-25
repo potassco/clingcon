@@ -127,7 +127,10 @@ inline auto create_configs(val_t min_int = Clingcon::DEFAULT_MIN_INT, val_t max_
     constexpr double r = 1.0;
     constexpr uint64_t f = static_cast<uint64_t>(m) * 10;
     constexpr uint32_t o = std::numeric_limits<uint32_t>::max();
+    auto separate = make_config(0, 0, 0, 0, 0, min_int, max_int, true, false, false);
+    separate.separate_levels = true;
     return {
+        separate,                                                          // optimize levels one after the other
         make_config(0, 0, 0, 0, 0, min_int, max_int, false, false, false), // basic
         make_config(0, 0, 0, 0, 0, min_int, max_int, true, false, false),  // sort constraints
         make_config(0, f, m, m, o, min_int, max_int, true, false, false),  // translate

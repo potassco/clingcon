@@ -98,6 +98,14 @@ class SharedBound {
     CostVec bound_;
 };
 
+//! The progress when optimizing levels one after the other.
+struct MinimizeProgress {
+    size_t optimal{0};   //!< the number of levels known to be optimal
+    bool improve{false}; //!< whether the next level has to improve
+
+    friend auto operator==(MinimizeProgress const &a, MinimizeProgress const &b) -> bool = default;
+};
+
 class Solver;
 class AbstractConstraint;
 class AbstractConstraintState;
@@ -595,8 +603,12 @@ class Solver {
     //! there is no bound yet.
     [[nodiscard]] auto minimize_bound() const -> CostVec const & { return minimize_bound_; }
 
-    //! Update the bound of the minimize constraint in this state.
-    void update_minimize(AbstractConstraint &constraint, level_t level, SharedBound const &bound);
+    //! Get the progress when optimizing levels one after the other.
+    [[nodiscard]] auto minimize_progress() const -> MinimizeProgress const & { return minimize_progress_; }
+
+    //! Update the bound and progress of the minimize constraint in this state.
+    void update_minimize(AbstractConstraint &constraint, level_t level, SharedBound const &bound,
+                         MinimizeProgress progress);
 
     //! Watch the given variable notifying given constraint state on changes.
     //!
@@ -863,6 +875,8 @@ class Solver {
     CostVec minimize_bound_;
     //! The version of the bound. See SharedBound::load.
     uint64_t minimize_version_{0};
+    //! The progress when optimizing levels one after the other.
+    MinimizeProgress minimize_progress_;
     //! The minimize constraint might not have been fully propagated below this
     //! level. See Solver::update_minimize.
     level_t minimize_level_{0};

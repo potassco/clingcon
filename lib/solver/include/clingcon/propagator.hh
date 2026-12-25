@@ -148,6 +148,12 @@ class Propagator final : public Clingo::Heuristic {
         return *minimize_;
     }
 
+    //! Update the guards to optimize the given number of levels one after the
+    //! other.
+    //!
+    //! The result is empty if this is not enabled.
+    auto update_level_guards(InitClauseCreator &cc, size_t levels) -> LevelGuards const &;
+
     //! Removes the minimize constraint from the lookup lists.
     auto remove_minimize() -> UniqueMinimizeConstraint;
 
@@ -221,6 +227,7 @@ class Propagator final : public Clingo::Heuristic {
     AuxMap aux_map_;                        //!< map from (var, cond) pairs to aux vars
     MinimizeConstraint *minimize_{nullptr}; //!< minimize constraint
     SharedBound minimize_bound_;            //!< bound of the minimize constraint
+    LevelGuards level_guards_;              //!< guards to optimize levels one after the other
     std::optional<Clingo::Logger> logger_;  //!< logger to warn once per step about mixed objectives
     bool show_{false};                      //!< whether there is a show statement
 };

@@ -177,6 +177,7 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
                 elems.emplace_back(safe_inv(adjust), INVALID_VAR);
             }
         }
+        auto const &guards = propagator_.update_level_guards(cc_, minimize_elems_.size());
         // simplify minimize
         if (!minimize_elems_.empty()) {
             MinimizeConstraint::Levels levels;
@@ -185,7 +186,7 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
                 check_range_(elems);
                 levels.push_back({priority, adjust, std::move(elems)});
             }
-            minimize_ = MinimizeConstraint::create(std::move(levels), propagator_.config().sort_constraints);
+            minimize_ = MinimizeConstraint::create(std::move(levels), propagator_.config().sort_constraints, guards);
         }
 
         return std::move(minimize_);
@@ -569,12 +570,16 @@ void Propagator::do_check(Clingo::Assignment ass, Clingo::PropagateControl contr
     auto size = ass.size();
     auto &solver = solver_(ass.thread_id());
     auto dl = ass.decision_level();
+    ControlClauseCreator cc{ass, control, solver.statistics()};
 
     if (minimize_ != nullptr) {
-        solver.update_minimize(*minimize_, dl, minimize_bound_);
+        auto step = minimize_->guards().step;
+        if (step != 0 && !ass.is_true(step) && !cc.add_clause({{step}}, Clingo::ClauseFlags::tag)) {
+            return;
+        }
+        auto progress = minimize_->progress(ass);
+        solver.update_minimize(*minimize_, dl, minimize_bound_, progress);
     }
-
-    ControlClauseCreator cc{ass, control, solver.statistics()};
 
     if (!solver.check(cc, config_.check_state)) {
         return;
@@ -595,6 +600,11 @@ void Propagator::do_undo(Clingo::Assignment assignment, [[maybe_unused]] Clingo:
 }
 
 auto Propagator::do_decide(Clingo::Assignment assign, lit_t fallback) -> lit_t {
+    if (minimize_ != nullptr) {
+        if (auto guard = minimize_->decide(assign); guard != 0) {
+            return guard;
+        }
+    }
     return solver_(assign.thread_id()).decide(assign, fallback);
 }
 
@@ -634,6 +644,43 @@ void Propagator::add_minimize_(UniqueMinimizeConstraint minimize) {
     minimize_ = minimize.get();
     master_().add_constraint(*minimize);
     add_constraint_(std::move(minimize));
+}
+
+auto Propagator::update_level_guards(InitClauseCreator &cc, size_t levels) -> LevelGuards const & {
+    auto enabled = config_.separate_levels && levels > 1 && !master_().translate_minimize();
+    auto &[improve, step] = level_guards_;
+    // Note: Unused guards are fixed to not duplicate solutions.
+    auto fix = [&cc](lit_t guard) -> void {
+        if (guard != 0) {
+            static_cast<void>(cc.add_clause({{-guard}}));
+        }
+    };
+    auto num = enabled ? levels - 1 : 0;
+    for (; improve.size() > num; improve.pop_back()) {
+        fix(improve.back());
+    }
+    if (!enabled) {
+        fix(std::exchange(step, 0));
+        return level_guards_;
+    }
+    // Note: Guards are reused if possible. This works because their truth
+    // values usually just hold in the solve step in which they were derived.
+    auto update = [&cc](lit_t &guard) -> bool {
+        if (guard == 0 || cc.assignment().is_fixed(guard)) {
+            guard = cc.add_literal();
+            return true;
+        }
+        return false;
+    };
+    improve.resize(num, 0);
+    for (auto &guard : improve) {
+        if (update(guard)) {
+            cc.add_watch(guard);
+            cc.add_watch(-guard);
+        }
+    }
+    update(step);
+    return level_guards_;
 }
 
 auto Propagator::remove_minimize() -> UniqueMinimizeConstraint {

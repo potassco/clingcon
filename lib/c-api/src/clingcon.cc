@@ -520,6 +520,11 @@ auto desc_order() {
                   "]");
 }
 
+auto desc_levels() {
+    return format("Optimize priorities of (untranslated) objectives one after the other [",
+                  flag_str(DEFAULT_SEPARATE_LEVELS), "]");
+}
+
 auto desc_solution() {
     return format("Verify solutions [", flag_str(DEFAULT_CHECK_SOLUTION), "]");
 }
@@ -598,6 +603,7 @@ struct clingcon_theory {
             cnf.add("clingcon.translate_distinct", ConfigDistinct::desc(), ConfigDistinct{theory_cfg});
             cnf.add("clingcon.translate_opt", ConfigOpt::desc(), ConfigOpt{theory_cfg});
             cnf.add("clingcon.add_order_clauses", desc_order(), ConfigBool{theory_cfg.add_order_clauses});
+            cnf.add("clingcon.separate_levels", desc_levels(), ConfigBool{theory_cfg.separate_levels});
             cnf.add("clingcon.min_int", ConfigMin::desc(), ConfigMin{theory_cfg});
             cnf.add("clingcon.max_int", ConfigMax::desc(), ConfigMax{theory_cfg});
             cnf.add("clingcon.check_solution", desc_solution(), ConfigBool{theory_cfg.check_solution});
@@ -677,6 +683,7 @@ struct clingcon_theory {
             opts.add_flag(group, "add-order-clauses", desc_order(), config.add_order_clauses);
 
             // propagation
+            opts.add_flag(group, "separate-levels", desc_levels(), config.separate_levels);
             opts.add(group, "order-heuristic", ConfigHeuristic::desc(), parser_thread<ConfigHeuristic>(config), true);
             opts.add(group, "sign-value", ConfigSign::desc(), parser_thread<ConfigSign>(config), true);
             opts.add(group, "refine-reasons", ConfigReason::desc(), parser_thread<ConfigReason>(config), true);
