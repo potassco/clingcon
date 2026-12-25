@@ -25,13 +25,18 @@
 #include "clingcon/parsing.hh"
 
 #include <algorithm>
+#include <array>
 #include <clingo/ast.hh>
 #include <clingo/core.hh>
+#include <functional>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 
 namespace Clingcon {
 

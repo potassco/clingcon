@@ -32,6 +32,7 @@
 #include <clingo/control.h>
 #include <clingo/control.hh>
 
+#include <array>
 #include <cstring>
 #include <locale>
 #include <map>

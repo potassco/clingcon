@@ -26,6 +26,7 @@
 #include "clingcon/view.hh"
 
 #include <algorithm>
+#include <array>
 #include <ranges>
 #include <stdexcept>
 #include <unordered_set>

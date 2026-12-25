@@ -32,6 +32,7 @@
 #include <clingcon/types.hh>
 #include <functional>
 #include <map>
+#include <memory>
 #include <unordered_map>
 #include <utility>
 #include <variant>

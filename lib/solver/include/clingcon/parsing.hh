@@ -30,6 +30,11 @@
 
 #include <clingo/ast.hh>
 
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+
 //! @file clingcon/parsing.hh
 //! This module contains functions for parsing and normalizing constraints.
 //!
