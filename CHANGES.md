@@ -12,6 +12,7 @@
 - evaluate `/`, `\`, and `**` in constant terms like clingo
 - fix `&dom` directives with empty domains, which were ignored
 - improve propagation of `&sum`, `&nsum`, `&distinct`, and `&disjoint` constraints
+- translate small objectives by default (`--translate-opt=10000`); their costs are printed as `Optimization` instead of `Cost`
 - warn about mixing `#minimize` with `&minimize` constraints that are not translated
 - improve translation of `&disjoint` constraints with two elements
 - fix number of constraints in statistics when solving multiple times with an objective

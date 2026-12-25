@@ -58,7 +58,7 @@ constexpr uint32_t DEFAULT_CLAUSE_LIMIT{1000};
 constexpr bool DEFAULT_LITERALS_ONLY{false};
 constexpr double DEFAULT_WEIGHT_CONSTRAINT_RATIO{1.0};
 constexpr uint32_t DEFAULT_DISTINCT_LIMIT{1000};
-constexpr uint32_t DEFAULT_TRANSLATE_MINIMIZE{0};
+constexpr uint32_t DEFAULT_TRANSLATE_MINIMIZE{10000};
 constexpr bool DEFAULT_CHECK_SOLUTION{true};
 constexpr bool DEFAULT_CHECK_STATE{false};
 constexpr bool DEFAULT_ADD_ORDER_CLAUSES{false};
