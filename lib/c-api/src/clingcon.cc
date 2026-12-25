@@ -32,6 +32,7 @@
 #include <clingo/control.h>
 #include <clingo/control.hh>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <locale>
@@ -672,19 +673,41 @@ struct clingcon_theory {
                                                                 &theory->propagator));
             }
             Clingo::Control ctl{control, true};
-            auto cnf = ctl.config()["solve"]["models"];
-            if (cnf.value() == "-1") {
-                for (auto atom : ctl.base().theory()) {
-                    auto term = atom.name();
-                    if ((match(term, "minimize", 0) || match(term, "maximize", 0)) && !atom.elements().empty()) {
-                        cnf = "0";
-                        break;
-                    }
-                }
-            }
+            theory->configure_enumeration(ctl);
             theory->warn_record(ctl);
         }
         CLINGO_CATCH;
+    }
+
+    //! Check if there is an objective among the current theory atoms.
+    static auto find_objective(Clingo::Control const &ctl) -> bool {
+        return std::ranges::any_of(ctl.base().theory(), [](auto const &atom) -> bool {
+            auto term = atom.name();
+            return (match(term, "minimize", 0) || match(term, "maximize", 0)) && !atom.elements().empty();
+        });
+    }
+
+    //! Adjust the enumeration of solutions if there is an objective.
+    //!
+    //! By default, all solutions are enumerated to find an optimal one.
+    //!
+    //! Applications also let clingcon control the enumeration. Since each
+    //! solution has to improve the cost, there is no need for clasp to exclude
+    //! solutions, which would restrict the search to parts of the search space.
+    //! This requires that solutions are passed to the theory and that just one
+    //! optimal solution is computed. Otherwise, clasp could find the same
+    //! solution over and over again.
+    void configure_enumeration(Clingo::Control &ctl) {
+        auto cnf = ctl.config()["solve"];
+        // Note: Theory atoms are not available in later steps.
+        has_objective = has_objective || find_objective(ctl);
+        if (has_objective && cnf["models"].value() == "-1") {
+            cnf["models"] = "0";
+        }
+        if (is_application && cnf["enum_mode"].value() == (control_enumeration ? "user" : "auto")) {
+            control_enumeration = has_objective && cnf["opt_mode"].value() == "opt";
+            cnf["enum_mode"] = control_enumeration ? "user" : "auto";
+        }
     }
 
     //! Warn if solutions are enumerated by recording them.
@@ -709,6 +732,7 @@ struct clingcon_theory {
     static auto register_options(void *self, clingo_options_t *options) -> bool {
         CLINGO_TRY {
             auto *theory = static_cast<clingcon_theory *>(self);
+            theory->is_application = true;
             std::string_view group = "CSP Options";
             auto &config = theory->propagator.config();
             Clingo::Options opts{options, theory->parsers};
@@ -841,6 +865,9 @@ struct clingcon_theory {
     bool shift_constraints{true};
     bool initialized{false};
     bool warned_record{false};
+    bool has_objective{false};
+    bool is_application{false};
+    bool control_enumeration{false};
 };
 
 } // namespace

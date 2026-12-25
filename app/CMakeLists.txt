@@ -64,6 +64,8 @@ if(CLINGCON_BUILD_TESTS)
     # is tested (see scripts/conda/run_test.py)
     if(TARGET clingo::clingo-python AND NOT APPLE)
         add_app_test(python 10 "x=9" "${tests}/python.lp")
+        add_app_test(python-enum 30 "modes: auto user auto user bt" "${tests}/enum.lp")
+        add_app_test(python-enum-csp 30 "modes: auto user auto user bt" "${tests}/enum.lp" --translate-opt=0)
         add_app_test(python-main 30 "^optimum -10[\r\n]+optimum -7[\r\n]+optimum -4[\r\n]+$"
             "${tests}/main.lp" 0 --outf=3)
     endif()
