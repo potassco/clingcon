@@ -138,7 +138,8 @@ inline void add_multiple(sum_t &slack, sum_t co, sum_t n) {
 //! Get the largest `n` with `co * n <= slack`.
 //!
 //! The result is limited to a range exceeding the difference between any two
-//! values of a variable because there might be no largest `n`.
+//! values of a variable because there might be no largest `n`. Values at the
+//! limits just indicate that `n` is out of range.
 [[nodiscard]] inline auto max_multiple(LexCoefficient co, CostVec const &slack) -> sum_t {
     constexpr sum_t limit = static_cast<sum_t>(MAX_VAL) - MIN_VAL + 2;
     // levels before the first non-zero value do not depend on n

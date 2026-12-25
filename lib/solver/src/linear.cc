@@ -174,7 +174,8 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     //! Calculate a literal explaining the lower bound of the given view.
     //!
     //! If there is enough slack, literals for smaller bounds can be used. The
-    //! slack is adjusted accordingly but always stays negative.
+    //! slack is adjusted accordingly but always stays negative. The false
+    //! literal is returned if no explanation is necessary.
     template <class S, class V, class C>
     [[nodiscard]] static auto calculate_reason_(Solver &solver, AbstractClauseCreator &cc, S &slack, V view, C co)
         -> std::pair<bool, lit_t> {
@@ -189,9 +190,7 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
 
         // the smallest bound for which the slack stays negative
         auto value = std::max<sum_t>(current + max_multiple(co, slack) + 1, view.min());
-        if (value >= current) {
-            return {true, lit};
-        }
+        assert(value < current);
         // The literal can be dropped if the initial bound is enough.
         //
         // Note: This is important for multiple levels because variables on
