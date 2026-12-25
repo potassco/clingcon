@@ -193,13 +193,18 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     //! Add the reason literal for the given variable unless it is fixed.
     [[nodiscard]] auto add_reason_(Solver &solver, AbstractClauseCreator &cc, sum_t &slack, var_t var, val_t co,
                                    std::vector<lit_t> &reason) -> bool {
-        auto [ret, lit] = with_view(solver.var_state(var), co, [&](auto view, sum_t co) -> std::pair<bool, lit_t> {
-            return calculate_reason_(solver, cc, slack, view, co);
+        return with_view(solver.var_state(var), co, [&](auto view, sum_t co) -> bool {
+            // Note: The initial bound always holds. Checking this first is
+            // important because this is the case for a lot of variables.
+            if (view.lower() <= view.min()) {
+                return true;
+            }
+            auto [ret, lit] = calculate_reason_(solver, cc, slack, view, co);
+            if (ret && !cc.assignment().is_fixed(lit)) {
+                reason.emplace_back(lit);
+            }
+            return ret;
         });
-        if (ret && !cc.assignment().is_fixed(lit)) {
-            reason.emplace_back(lit);
-        }
-        return ret;
     }
 
     //! Calculate a literal explaining the lower bound of the given view.
