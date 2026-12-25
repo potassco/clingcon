@@ -29,6 +29,7 @@
 #include <array>
 #include <functional>
 #include <map>
+#include <ranges>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -62,7 +63,8 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
 
         if (elems.size() == 1) {
             auto [co, var] = elems.front();
-            return propagator_.add_simple(cc_, lit, co, var, rhs, strict);
+            simple_.emplace_back(lit, co, var, rhs, strict);
+            return true;
         }
 
         propagator_.add_constraint(SumConstraint::create(lit, rhs, elems, propagator_.config().sort_constraints));
@@ -159,30 +161,63 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
     }
 
     [[nodiscard]] auto add_dom(lit_t lit, var_t var, IntervalSet<val_t> const &elems) -> bool override {
-        return cc_.assignment().is_false(lit) || propagator_.add_dom(cc_, lit, var, elems);
+        if (!cc_.assignment().is_false(lit)) {
+            doms_.emplace_back(lit, var, elems);
+        }
+        return true;
     }
 
     [[nodiscard]] auto add_cond_var(var_t var, lit_t lit) -> std::pair<var_t, bool> override {
         return propagator_.add_cond_var(var, lit);
     }
 
-    //! Prefer values with small costs for variables in the added objectives.
+    //! Finish parsing by adding all constraints that introduce order literals.
     //!
-    //! Note: Variables on multiple levels follow the one with the highest
-    //! priority.
-    void prefer_small_costs() {
-        for (auto const &[priority, elems] : minimize_elems_) {
-            for (auto [co, var] : elems) {
-                if (var != INVALID_VAR && co != 0) {
-                    propagator_.prefer(var, co > 0);
-                }
-            }
+    //! The signs of the literals depend on the objective. Hence, this has to
+    //! happen after all elements of the objective have been added.
+    [[nodiscard]] auto finish() -> bool {
+        simplify_minimize_();
+        if (propagator_.config().sign_minimize) {
+            prefer_small_costs_();
         }
+        return std::ranges::all_of(
+                   doms_,
+                   [this](auto const &dom) -> bool { return propagator_.add_dom(cc_, dom.lit, dom.var, dom.elems); }) &&
+               std::ranges::all_of(simple_, [this](auto const &con) -> bool {
+                   return propagator_.add_simple(cc_, con.lit, con.co, con.var, con.rhs, con.strict);
+               });
     }
 
     //! Prepare the minimize constraint.
+    //!
+    //! This has to be called after finishing.
     auto prepare_minimize() -> UniqueMinimizeConstraint {
-        // copy values of old minimize constraint
+        auto guards = propagator_.create_level_guards(cc_, levels_);
+        if (levels_.empty()) {
+            return nullptr;
+        }
+        return MinimizeConstraint::create(std::move(levels_), propagator_.config().sort_constraints, std::move(guards));
+    }
+
+  private:
+    //! A constraint that can be represented by an order literal.
+    struct Simple {
+        lit_t lit;
+        val_t co;
+        var_t var;
+        val_t rhs;
+        bool strict;
+    };
+
+    //! A domain for a variable.
+    struct Domain {
+        lit_t lit;
+        var_t var;
+        IntervalSet<val_t> elems;
+    };
+
+    //! Combine the objective from previous steps with the added elements.
+    void simplify_minimize_() {
         if (minimize_ != nullptr) {
             for (auto const &[priority, adjust, co_vars] : minimize_->levels()) {
                 auto &elems = minimize_elems_[priority];
@@ -190,24 +225,26 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
                 // Note: The adjustment is the negated constant of the level.
                 elems.emplace_back(safe_inv(adjust), INVALID_VAR);
             }
+            minimize_ = nullptr;
         }
-        // simplify minimize
-        MinimizeConstraint::Levels levels;
         for (auto &[priority, elems] : minimize_elems_) {
             auto adjust = simplify(elems, true);
             check_range_(elems);
-            levels.push_back({priority, adjust, std::move(elems)});
+            levels_.push_back({priority, adjust, std::move(elems)});
         }
-        auto guards = propagator_.create_level_guards(cc_, levels);
-        if (!levels.empty()) {
-            minimize_ =
-                MinimizeConstraint::create(std::move(levels), propagator_.config().sort_constraints, std::move(guards));
-        }
-
-        return std::move(minimize_);
     }
 
-  private:
+    //! Prefer values with small costs for variables in objectives.
+    //!
+    //! Variables on multiple levels follow the one with the highest priority.
+    void prefer_small_costs_() {
+        for (auto const &level : levels_ | std::views::reverse) {
+            for (auto [co, var] : level.co_vars) {
+                propagator_.set_preference(var, co > 0 ? Preference::Small : Preference::Large);
+            }
+        }
+    }
+
     //! Check that differences between values of the sum are representable.
     //!
     //! This is necessary for objectives because their bounds are previous
@@ -254,6 +291,9 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
     InitClauseCreator &cc_;
     UniqueMinimizeConstraint minimize_;
     std::map<int, CoVarVec, std::greater<>> minimize_elems_;
+    MinimizeConstraint::Levels levels_;
+    std::vector<Simple> simple_;
+    std::vector<Domain> doms_;
 };
 
 } // namespace
@@ -419,8 +459,8 @@ auto Propagator::add_simple(AbstractClauseCreator &cc, lit_t clit, val_t co, var
     return master_().add_simple(cc, clit, co, var, rhs, strict);
 }
 
-void Propagator::prefer(var_t var, bool small) {
-    master_().prefer(var, small);
+void Propagator::set_preference(var_t var, Preference preference) {
+    master_().var_state(var).set_preference(preference);
 }
 
 void Propagator::add_constraint_(UniqueConstraint constraint) {
@@ -451,12 +491,8 @@ void Propagator::do_init(Clingo::Assignment assignment, Clingo::PropagateInit in
 
     // add constraints
     ConstraintBuilder builder{*this, cc, std::move(minimize)};
-    if (!parse(lib_, builder, init.base().theory())) {
+    if (!parse(lib_, builder, init.base().theory()) || !builder.finish()) {
         return;
-    }
-
-    if (config_.sign_minimize) {
-        builder.prefer_small_costs();
     }
 
     // get the master solver and make sure it stays valid

@@ -589,6 +589,11 @@ TEST_CASE_METHOD(Fixture, "prefer small costs", "[solving]") {
     REQUIRE(solve(base + "&maximize{ x }.", true) == "x=9 y=0");
     // the highest priority counts
     REQUIRE(solve(base + "&minimize{ x@1; y@1; -1*x@2 }.", true) == "x=9 y=-9");
+    // the preferences are based on the simplified objective
+    REQUIRE(solve(base + "&minimize{ x; -2*x }.", true) == "x=9 y=0");
+    REQUIRE(solve(base + "&minimize{ x@2; -1*x@2; -1*x@1 }.", true) == "x=9 y=0");
+    // literals for thresholds in the program are considered too
+    REQUIRE(solve(base + "{ b }. &sum{ x } <= 5 :- b. &maximize{ x }.", true) == "x=9 y=0");
 }
 
 TEST_CASE_METHOD(Fixture, "separate levels", "[solving]") {
