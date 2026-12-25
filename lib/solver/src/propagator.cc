@@ -358,6 +358,7 @@ void Propagator::do_init(Clingo::Assignment assignment, Clingo::PropagateInit in
 
     // remove minimize constraint
     UniqueMinimizeConstraint minimize{remove_minimize()};
+    auto had_minimize = minimize != nullptr;
 
     // remove solve step local and fixed literals
     for (auto &solver : solvers_) {
@@ -386,8 +387,14 @@ void Propagator::do_init(Clingo::Assignment assignment, Clingo::PropagateInit in
         return;
     }
 
+    // Note: A minimize constraint from a previous step has already been counted.
+    minimize = builder.prepare_minimize();
+    if (minimize != nullptr && !had_minimize) {
+        ++stats_step_.num_constraints;
+    }
+
     // translate (simple enough) constraints
-    if (!translate_(cc, builder.prepare_minimize())) {
+    if (!translate_(cc, std::move(minimize))) {
         return;
     }
 
@@ -584,15 +591,14 @@ auto Propagator::get_value(var_t var, uint32_t thread_id) const -> val_t {
 void Propagator::add_minimize_(UniqueMinimizeConstraint minimize) {
     assert(minimize_ == nullptr);
     minimize_ = minimize.get();
-    add_constraint(std::move(minimize));
+    master_().add_constraint(*minimize);
+    add_constraint_(std::move(minimize));
 }
 
 auto Propagator::remove_minimize() -> UniqueMinimizeConstraint {
     if (minimize_ == nullptr) {
         return nullptr;
     }
-
-    --stats_step_.num_constraints;
 
     auto it =
         std::ranges::find_if(constraints_, [this](UniqueConstraint const &x) -> bool { return x.get() == minimize_; });

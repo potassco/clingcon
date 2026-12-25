@@ -510,6 +510,35 @@ TEST_CASE_METHOD(Fixture, "propagation strength", "[solving]") {
     }
 }
 
+TEST_CASE_METHOD(Fixture, "statistics", "[solving]") {
+    auto ctl = Clingo::Control{lib, {"0"}};
+    auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
+    prp.config() = make_config(0, 0, 0, 0, 0, 0, 3, true, false, false);
+    ctl.parse_string(THEORY);
+
+    auto prg = Clingo::AST::Program{lib};
+    auto state = RewriteState{};
+    auto const *str = "&minimize{ x; y }. #program ext. #program unsat. &sum{ x } >= 4.";
+    Clingo::AST::parse(lib, str, [&](auto const &stm) -> auto {
+        transform(lib, stm, state, [&](Clingo::AST::Node const &stm) -> auto { prg.add(stm); }, true);
+    });
+    ctl.join(prg);
+
+    // the objective is counted once in the step it has been added
+    auto count = [&](char const *part) -> std::pair<double, double> {
+        ctl.ground({{part, {}}});
+        auto hnd = SolveEventHandler{prp};
+        static_cast<void>(ctl.solve({}, std::ref(hnd)).satisfiable());
+        auto get = [&](char const *key) -> double {
+            return ctl.stats()[key]["Clingcon"]["Problem"]["Constraints"].value();
+        };
+        return {get("user_step"), get("user_accu")};
+    };
+    REQUIRE(count("base") == std::pair{1.0, 1.0});
+    REQUIRE(count("ext") == std::pair{0.0, 1.0});
+    REQUIRE(count("unsat") == std::pair{0.0, 1.0});
+}
+
 TEST_CASE_METHOD(Fixture, "large values", "[solving]") {
     // solve a program and return the number of models and the best cost
     auto run = [this](std::string const &str, double weight_constraint_ratio,
