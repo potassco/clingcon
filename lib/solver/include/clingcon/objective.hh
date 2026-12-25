@@ -134,10 +134,10 @@ class SharedBound {
     //! This just affects the statistics.
     void refuted(size_t level, size_t step);
 
-    //! Get the statistics about targets and reset them.
+    //! Get statistics about the targets selected for the given level.
     //!
     //! The number of available targets is not set.
-    auto take_statistics() -> TargetStatistics;
+    [[nodiscard]] auto statistics(size_t level) const -> TargetStatistics;
 
     //! Get the largest cost that improves on the given level.
     [[nodiscard]] static auto improving_cost(CostVec const &bound, size_t level) -> sum_t {
@@ -146,16 +146,19 @@ class SharedBound {
     }
 
   private:
+    //! The state of a target.
+    enum class State : uint8_t { Open, Refuted, GivenUp };
+
     //! The targets for a level.
     struct Targets {
         //! The target for a step.
         struct Step {
             sum_t target{std::numeric_limits<sum_t>::max()};
-            bool given_up{false};
-            bool refuted{false};
+            State state{State::Open};
         };
         std::vector<Step> steps;
         TargetSelector selector;
+        uint64_t reached{0};
     };
 
     mutable std::mutex mutex_;
@@ -163,7 +166,6 @@ class SharedBound {
     uint64_t min_effort_{DEFAULT_BISECT_EFFORT};
     CostVec bound_;
     std::vector<Targets> targets_;
-    TargetStatistics stats_;
 };
 
 //! The progress when optimizing levels one after the other.
@@ -244,8 +246,10 @@ class LevelGuards {
     //! Check if there are no guards.
     [[nodiscard]] auto empty() const -> bool { return levels_.empty(); }
 
-    //! Get the number of guards to bisect costs.
-    [[nodiscard]] auto num_bisect() const -> size_t;
+    //! Get statistics about the targets for each level.
+    //!
+    //! The result is empty if there are no guards to bisect costs.
+    [[nodiscard]] auto statistics(SharedBound const &shared) const -> std::vector<TargetStatistics>;
 
     //! Get the literal of the current guard or 0 if there is none.
     [[nodiscard]] auto literal(MinimizeProgress const &progress) const -> lit_t;

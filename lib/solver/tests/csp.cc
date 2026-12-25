@@ -673,14 +673,18 @@ TEST_CASE_METHOD(Fixture, "bisect costs", "[solving]") {
             auto stats = ctl.stats()["user_step"]["Clingcon"];
             REQUIRE(stats["Costs"][0].value() == 137);
             REQUIRE(stats["Costs"][1].value() == 863);
-            auto targets = stats["Targets"];
-            auto available = targets["Available"].value();
-            REQUIRE(available == 2 * std::min(steps, uint32_t{20}));
-            REQUIRE(targets["Refuted"].value() + targets["Given up"].value() <= available);
-            if (steps > 3 && effort == DEFAULT_BISECT_EFFORT) {
-                REQUIRE(targets["Reached"].value() > 0);
-                REQUIRE(targets["Refuted"].value() > 0);
-                REQUIRE(targets["Given up"].value() == 0);
+            for (size_t level = 0; level != 2; ++level) {
+                CAPTURE(level);
+                auto targets = stats["Targets"][level];
+                auto available = targets["Available"].value();
+                REQUIRE(available == std::min(steps, uint32_t{20}));
+                REQUIRE(targets["Refuted"].value() + targets["Given up"].value() <= available);
+                // Note: The lower bound is already known in the second call.
+                if (call == 0 && steps > 3 && effort == DEFAULT_BISECT_EFFORT) {
+                    REQUIRE(targets["Given up"].value() == 0);
+                    REQUIRE((level > 0 || targets["Reached"].value() > 0));
+                    REQUIRE((level > 0 || targets["Refuted"].value() > 0));
+                }
             }
             num = std::max(num, hnd.models.size());
         }

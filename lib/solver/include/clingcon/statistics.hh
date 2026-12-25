@@ -27,10 +27,12 @@
 
 #include <clingcon/types.hh>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <forward_list>
 #include <optional>
+#include <vector>
 
 //! @file clingcon/statistics.hh
 //! Statistics of the propagator and its solvers.
@@ -86,7 +88,7 @@ struct SolverStatistics {
     uint64_t literals{0};
 };
 
-//! Statistics about the targets to bisect costs.
+//! Statistics about the targets to bisect costs on a level.
 //!
 //! Targets that are refuted or given up are replaced by the next available one.
 //! There is no bisection anymore if there are none left.
@@ -122,7 +124,7 @@ struct Statistics {
         translate_wcs = 0;
         translate_literals = 0;
         cost.clear();
-        targets = {};
+        targets.clear();
         for (auto &s : solver_statistics) {
             s.reset();
         }
@@ -143,7 +145,10 @@ struct Statistics {
         translate_wcs += stat.translate_wcs;
         translate_literals += stat.translate_literals;
         cost = stat.cost;
-        targets.accu(stat.targets);
+        targets.resize(std::max(targets.size(), stat.targets.size()));
+        for (size_t i = 0; i != stat.targets.size(); ++i) {
+            targets[i].accu(stat.targets[i]);
+        }
 
         auto it = solver_statistics.before_begin();
         for (auto &solver_stat : stat.solver_statistics) {
@@ -182,7 +187,10 @@ struct Statistics {
     uint64_t translate_wcs = 0;
     uint64_t translate_literals = 0;
     CostVec cost;
-    TargetStatistics targets;
+    //! Statistics about targets for each level.
+    //!
+    //! This is empty if costs are not bisected.
+    std::vector<TargetStatistics> targets;
     std::forward_list<SolverStatistics> solver_statistics;
 };
 

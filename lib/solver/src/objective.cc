@@ -76,7 +76,6 @@ void SharedBound::reset(uint64_t min_effort) {
     version_ = 0;
     bound_.clear();
     targets_.clear();
-    stats_ = {};
 }
 
 auto SharedBound::improve(CostVec cost) -> bool {
@@ -104,8 +103,8 @@ auto SharedBound::load(uint64_t &version, CostVec &bound) const -> bool {
 auto SharedBound::target(size_t level, size_t step, TargetScheme scheme, sum_t lower, uint64_t effort) -> sum_t {
     std::scoped_lock lock{mutex_};
     auto upper = improving_cost(bound_, level);
-    targets_.resize(bound_.size(), Targets{.steps = {}, .selector = TargetSelector{min_effort_}});
-    auto &[steps, selector] = targets_[level];
+    targets_.resize(bound_.size(), Targets{.steps = {}, .selector = TargetSelector{min_effort_}, .reached = 0});
+    auto &[steps, selector, reached] = targets_[level];
     auto is_new = steps.size() <= step;
     if (is_new) {
         steps.resize(step + 1);
@@ -117,7 +116,7 @@ auto SharedBound::target(size_t level, size_t step, TargetScheme scheme, sum_t l
         } else {
             if (!is_new) {
                 selector.reached(effort);
-                ++stats_.reached;
+                ++reached;
             }
             target = selector.select(lower, upper);
         }
@@ -130,33 +129,42 @@ auto SharedBound::give_up(size_t level, size_t step, uint64_t effort) -> bool {
     if (level >= targets_.size() || step >= targets_[level].steps.size()) {
         return false;
     }
-    auto &[steps, selector] = targets_[level];
+    auto &[steps, selector, reached] = targets_[level];
     auto &current = steps[step];
     auto upper = improving_cost(bound_, level);
-    if (!current.given_up && current.target < upper && selector.exhausted(effort)) {
-        current.given_up = true;
+    if (current.state == State::Open && current.target < upper && selector.exhausted(effort)) {
+        current.state = State::GivenUp;
         selector.give_up(current.target, upper);
-        ++stats_.given_up;
     }
-    return current.given_up;
+    return current.state == State::GivenUp;
 }
 
 auto SharedBound::given_up(size_t level, size_t step) const -> bool {
     std::scoped_lock lock{mutex_};
-    return level < targets_.size() && step < targets_[level].steps.size() && targets_[level].steps[step].given_up;
+    return level < targets_.size() && step < targets_[level].steps.size() &&
+           targets_[level].steps[step].state == State::GivenUp;
 }
 
 void SharedBound::refuted(size_t level, size_t step) {
     std::scoped_lock lock{mutex_};
-    // Note: Each thread detects refuted targets.
-    if (!std::exchange(targets_[level].steps[step].refuted, true)) {
-        ++stats_.refuted;
+    if (auto &state = targets_[level].steps[step].state; state == State::Open) {
+        state = State::Refuted;
     }
 }
 
-auto SharedBound::take_statistics() -> TargetStatistics {
+auto SharedBound::statistics(size_t level) const -> TargetStatistics {
     std::scoped_lock lock{mutex_};
-    return std::exchange(stats_, {});
+    auto stats = TargetStatistics{};
+    if (level < targets_.size()) {
+        auto const &targets = targets_[level];
+        auto count = [&targets](State state) -> uint64_t {
+            return static_cast<uint64_t>(std::ranges::count(targets.steps, state, &Targets::Step::state));
+        };
+        stats.reached = targets.reached;
+        stats.refuted = count(State::Refuted);
+        stats.given_up = count(State::GivenUp);
+    }
+    return stats;
 }
 
 LevelGuards::LevelGuards(Config const &config, InitClauseCreator &cc, std::span<Range const> costs,
@@ -213,12 +221,19 @@ LevelGuards::LevelGuards(Config const &config, InitClauseCreator &cc, std::span<
     }
 }
 
-auto LevelGuards::num_bisect() const -> size_t {
-    size_t num = 0;
+auto LevelGuards::statistics(SharedBound const &shared) const -> std::vector<TargetStatistics> {
+    std::vector<TargetStatistics> stats;
+    auto any = false;
     for (auto const &level : levels_) {
-        num += static_cast<size_t>(std::ranges::count(level.guards, TargetScheme::Bisect, &Guard::scheme));
+        stats.emplace_back(shared.statistics(stats.size()));
+        stats.back().available =
+            static_cast<uint64_t>(std::ranges::count(level.guards, TargetScheme::Bisect, &Guard::scheme));
+        any = any || stats.back().available > 0;
     }
-    return num;
+    if (!any) {
+        stats.clear();
+    }
+    return stats;
 }
 
 auto LevelGuards::literal(MinimizeProgress const &progress) const -> lit_t {
@@ -292,10 +307,12 @@ auto LevelGuards::update(Clingo::Assignment const &ass, SharedBound &shared, Min
             ++progress.step;
         } else if (is_refuted) {
             auto target = shared.target(progress.level, progress.step, guard->scheme, progress.lower, effort);
-            progress.lower = std::max(progress.lower, target + 1);
-            if (guard->scheme == TargetScheme::Bisect) {
+            // Note: The guards of optimal levels are also false. They do not
+            // improve the lower bound.
+            if (guard->scheme == TargetScheme::Bisect && target >= progress.lower) {
                 shared.refuted(progress.level, progress.step);
             }
+            progress.lower = std::max(progress.lower, target + 1);
             ++progress.step;
         } else if (SharedBound::improving_cost(bound, progress.level) < progress.lower) {
             // the best cost is optimal

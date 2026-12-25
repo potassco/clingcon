@@ -123,15 +123,18 @@ TEST_CASE("shared bound", "[objective]") {
     REQUIRE(!shared.give_up(0, 7, effort));
     REQUIRE(!shared.given_up(7, 0));
     REQUIRE(!shared.given_up(0, 7));
-    // each target is only counted once
+    // each target is only counted once and stays given up
     shared.refuted(0, 2);
     shared.refuted(0, 2);
-    auto stats = shared.take_statistics();
+    shared.refuted(0, 0);
+    auto stats = shared.statistics(0);
     REQUIRE(stats.reached == 2);
     REQUIRE(stats.refuted == 1);
     REQUIRE(stats.given_up == 1);
-    REQUIRE(shared.take_statistics().reached == 0);
+    REQUIRE(shared.statistics(1).reached == 0);
+    REQUIRE(shared.statistics(7).reached == 0);
     shared.reset();
+    REQUIRE(shared.statistics(0).reached == 0);
     REQUIRE(!shared.given_up(0, 0));
 }
 
