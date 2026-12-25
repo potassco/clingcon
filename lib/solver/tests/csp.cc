@@ -550,6 +550,8 @@ TEST_CASE_METHOD(Fixture, "priorities", "[solving]") {
     // variables can occur on several levels
     REQUIRE(solve(base + "&minimize{ x@3; y@3; x@2; -1*y@1 }.") == S({"x=0 y=4"}));
     REQUIRE(solve(base + "&minimize{ x@3; y@3; -1*x@2; y@1 }.") == S({"x=4 y=0"}));
+    REQUIRE(solve(base + "&dom{0..2} = z. &sum{ x; z } >= 3. &minimize{ x@3; y@3; -1*z@2; 2*x@2; z@1; -3*y@1 }.") ==
+            S({"x=1 y=3 z=2"}));
     // all optimal solutions are found if a level does not decide between them
     REQUIRE(solve(base + "&dom{0..1} = z. &minimize{ x@3; y@1 }.") == S({"x=0 y=4 z=0", "x=0 y=4 z=1"}));
     REQUIRE(solve(base + "&minimize{ x@1; y@1 }.") == S({"x=0 y=4", "x=1 y=3", "x=2 y=2", "x=3 y=1", "x=4 y=0"}));

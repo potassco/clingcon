@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <map>
 #include <stdexcept>
 
 namespace Clingcon {
@@ -37,7 +38,9 @@ namespace {
 //! Common functionality of the states of sum and minimize constraints.
 //!
 //! Both restrict sums of form `a_0*x_0 + ... + a_n * x_n` by an upper bound. The
-//! bounds of a minimize constraint depend on the best solution found so far.
+//! coefficients and the bound of a minimize constraint with multiple levels are
+//! vectors, which are compared lexicographically. Furthermore, the bound of a
+//! minimize constraint depends on the best solution found so far.
 //! Hence, clauses learned from the constraint are only valid during the current
 //! solve step.
 template <typename T> class LinearConstraintState : public AbstractConstraintState {
@@ -74,11 +77,11 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     //!
     //! The given function adds literals to reasons that are necessary to obtain
     //! the upper bound of the sum.
-    template <class E, class F>
-    [[nodiscard]] static auto propagate_(Solver &solver, AbstractClauseCreator &cc, E const &elements, sum_t slack,
+    template <class E, class S, class F>
+    [[nodiscard]] static auto propagate_(Solver &solver, AbstractClauseCreator &cc, E const &elements, S const &slack,
                                          F explain) -> bool {
         for (auto [co, var] : elements) {
-            if (!with_view(solver.var_state(var), co, [&, var = var](auto view, sum_t co) -> bool {
+            if (!with_view(solver.var_state(var), co, [&, var = var](auto view, auto co) -> bool {
                     return propagate_(solver, cc, elements, slack, explain, var, view, co);
                 })) {
                 return false;
@@ -91,10 +94,10 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     //! elements is too large.
     //!
     //! The slack has to be negative. The given variable is ignored.
-    template <class E>
-    [[nodiscard]] static auto add_reason_(Solver &solver, AbstractClauseCreator &cc, E const &elements, sum_t slack,
+    template <class E, class S>
+    [[nodiscard]] static auto add_reason_(Solver &solver, AbstractClauseCreator &cc, E const &elements, S slack,
                                           std::vector<lit_t> &reason, var_t ignore = INVALID_VAR) -> bool {
-        assert(slack < 0);
+        assert(is_negative(slack));
         for (auto [co, var] : elements) {
             if (var != ignore && !add_literal_(solver, cc, slack, var, co, reason)) {
                 return false;
@@ -107,20 +110,20 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
 
   private:
     //! Propagate the upper bound of the given view.
-    template <class E, class F, class V>
-    [[nodiscard]] static auto propagate_(Solver &solver, AbstractClauseCreator &cc, E const &elements, sum_t slack,
-                                         F &explain, var_t var, V view, sum_t co) -> bool {
+    template <class E, class S, class F, class V, class C>
+    [[nodiscard]] static auto propagate_(Solver &solver, AbstractClauseCreator &cc, E const &elements, S const &slack,
+                                         F &explain, var_t var, V view, C co) -> bool {
         auto ass = cc.assignment();
 
         // no value violates the constraint
-        if (co * (static_cast<sum_t>(view.upper()) - view.lower()) <= slack) {
+        if (fits(co, static_cast<sum_t>(view.upper()) - view.lower(), slack)) {
             return true;
         }
 
         // calculate the first value that violates the constraint
-        auto delta = (slack / co) + 1;
+        auto delta = max_multiple(co, slack) + 1;
         auto bound = static_cast<val_t>(view.lower() + delta - 1);
-        assert(slack - (co * delta) < 0 && 0 <= slack - (co * (delta - 1)));
+        assert(!fits(co, delta, slack) && fits(co, delta - 1, slack));
 
         // the literal has already been propagated
         if (view.has_literal(bound) && ass.is_true(view.get_literal(solver, cc, bound))) {
@@ -130,7 +133,9 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         // build the reason
         auto &reason = solver.temp_reason();
         explain(reason);
-        if (!add_reason_(solver, cc, elements, slack - (co * delta), reason, var)) {
+        auto violated = slack;
+        add_multiple(violated, co, -delta);
+        if (!add_reason_(solver, cc, elements, std::move(violated), reason, var)) {
             return false;
         }
 
@@ -149,9 +154,10 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     }
 
     //! Add the reason literal for the given variable unless it is fixed.
-    [[nodiscard]] static auto add_literal_(Solver &solver, AbstractClauseCreator &cc, sum_t &slack, var_t var, val_t co,
+    template <class S, class C>
+    [[nodiscard]] static auto add_literal_(Solver &solver, AbstractClauseCreator &cc, S &slack, var_t var, C co,
                                            std::vector<lit_t> &reason) -> bool {
-        return with_view(solver.var_state(var), co, [&](auto view, sum_t co) -> bool {
+        return with_view(solver.var_state(var), co, [&](auto view, auto co) -> bool {
             // Note: The initial bound always holds. Checking this first is
             // important because this is the case for a lot of variables.
             if (view.lower() <= view.min()) {
@@ -169,21 +175,33 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     //!
     //! If there is enough slack, literals for smaller bounds can be used. The
     //! slack is adjusted accordingly but always stays negative.
-    template <class V>
-    [[nodiscard]] static auto calculate_reason_(Solver &solver, AbstractClauseCreator &cc, sum_t &slack, V view,
-                                                sum_t co) -> std::pair<bool, lit_t> {
+    template <class S, class V, class C>
+    [[nodiscard]] static auto calculate_reason_(Solver &solver, AbstractClauseCreator &cc, S &slack, V view, C co)
+        -> std::pair<bool, lit_t> {
         auto ass = cc.assignment();
         sum_t current = view.lower();
         // the direct reason literal
         auto lit = view.get_literal(solver, cc, static_cast<val_t>(current - 1));
         assert(ass.is_false(lit));
-        if (!solver.config().refine_reasons() || slack + co >= 0 || ass.decision_level() == 0) {
+        if (!solver.config().refine_reasons() || fits(co, -1, slack) || ass.decision_level() == 0) {
             return {true, lit};
         }
 
-        auto value = std::max<sum_t>(current + ceildiv<sum_t>(slack + 1, co), view.min());
+        // the smallest bound for which the slack stays negative
+        auto value = std::max<sum_t>(current + max_multiple(co, slack) + 1, view.min());
         if (value >= current) {
             return {true, lit};
+        }
+        // The literal can be dropped if the initial bound is enough.
+        //
+        // Note: This is important for multiple levels because variables on
+        // lower levels are often irrelevant. There was no measurable benefit
+        // for sums over integers.
+        if (!std::is_same_v<S, sum_t> && value == view.min()) {
+            ++solver.statistics().refined_reason;
+            add_multiple(slack, co, current - value);
+            assert(is_negative(slack));
+            return {true, -TRUE_LIT};
         }
 
         bool ret = true;
@@ -192,8 +210,8 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         if (auto olit = view.order_lit_ge(static_cast<val_t>(value - 1));
             olit.has_value() && olit->second + 1 < current) {
             found = 1;
-            slack -= co * (olit->second + 1 - current);
-            assert(slack < 0);
+            add_multiple(slack, co, current - (olit->second + 1));
+            assert(is_negative(slack));
             current = olit->second + 1;
             // Note: The literal might have been introduced and made true
             // during constraint propagation.
@@ -211,8 +229,8 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         if (ret && solver.config().refine_introduce() && ass.level(lit) == ass.decision_level() && value < current) {
             ++solver.statistics().introduced_reason;
             found = 1;
-            slack -= co * (value - current);
-            assert(slack < 0);
+            add_multiple(slack, co, current - value);
+            assert(is_negative(slack));
             auto refined = view.get_literal(solver, cc, static_cast<val_t>(value - 1));
             assert(!ass.is_true(refined));
             ret = ass.is_false(refined) || cc.add_clause(std::to_array({lit, -refined}));
@@ -504,48 +522,27 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
     using LinearConstraintState::LinearConstraintState;
 
     void attach(Solver &solver) override {
-        for (auto const &level : constraint_.levels()) {
-            for (auto [co, var] : level.co_vars) {
+        if (single_level_()) {
+            for (auto [co, var] : constraint_.levels().front().co_vars) {
                 solver.add_var_watch(var, co, *this);
+            }
+        } else {
+            for (auto [co, var] : constraint_.lex_co_vars()) {
+                solver.add_var_watch(var, co.positive() ? 1 : -1, *this);
             }
         }
     }
 
     //! Ensure that the cost is lexicographically smaller than or equal to the
     //! current bound (if there is any).
-    //!
-    //! A level only has to be propagated if the lower bounds of all levels with
-    //! higher priorities are equal to their bounds. The reasons for this are
-    //! then part of the clauses for the level.
     [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc) -> bool override {
         auto const &bound = solver.minimize_bound();
-        auto const &levels = constraint_.levels();
-        assert(bound.empty() || bound.size() == levels.size());
-
-        // literals explaining why the preceding levels reached their bounds
-        std::vector<lit_t> prefix;
-        for (size_t i = 0; i != bound.size(); ++i) {
-            auto const &elements = levels[i].co_vars;
-            auto [lower, upper] = calculate_bounds(solver, elements);
-            auto slack = bound[i] - lower;
-
-            if (slack < 0) {
-                auto &reason = solver.temp_reason();
-                reason = prefix;
-                return add_reason_(solver, cc, elements, slack, reason) && add_clause_(cc, reason);
-            }
-            if (upper > bound[i] && !propagate_(solver, cc, elements, slack,
-                                                [&](std::vector<lit_t> &reason) -> void { reason = prefix; })) {
-                return false;
-            }
-            if (slack > 0) {
-                break;
-            }
-            if (i + 1 != bound.size() && !add_reason_(solver, cc, elements, -1, prefix)) {
-                return false;
-            }
+        if (bound.empty()) {
+            return true;
         }
-        return true;
+        assert(bound.size() == constraint_.levels().size());
+        return single_level_() ? propagate_bound_(solver, cc, constraint_.levels().front().co_vars, bound.front())
+                               : propagate_bound_(solver, cc, constraint_.lex_co_vars(), bound);
     }
 
     //! Objectives do not restrict the solutions.
@@ -592,6 +589,24 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
     }
 
   private:
+    //! Check if the cost is an integer.
+    [[nodiscard]] auto single_level_() const -> bool { return constraint_.levels().size() == 1; }
+
+    //! Propagate the given upper bound of the sum over the given elements.
+    template <class E, class S>
+    [[nodiscard]] static auto propagate_bound_(Solver &solver, AbstractClauseCreator &cc, E const &elements, S slack)
+        -> bool {
+        for (auto [co, var] : elements) {
+            with_view(solver.var_state(var), co,
+                      [&slack](auto view, auto co) -> void { add_multiple(slack, co, -view.lower()); });
+        }
+        if (is_negative(slack)) {
+            auto &reason = solver.temp_reason();
+            return add_reason_(solver, cc, elements, std::move(slack), reason) && add_clause_(cc, reason);
+        }
+        return propagate_(solver, cc, elements, slack, []([[maybe_unused]] std::vector<lit_t> &reason) -> void {});
+    }
+
     //! Get the number of literals required to translate the minimize constraint.
     [[nodiscard]] auto required_literals_(Solver &solver) const -> int64_t {
         int64_t size = 0;
@@ -628,6 +643,35 @@ MinimizeConstraint::MinimizeConstraint(Levels levels, bool sort) : levels_{std::
             std::ranges::sort(level.co_vars, std::greater{},
                               [](auto const &co_var) -> auto { return std::abs(co_var.first); });
         }
+    }
+    if (levels_.size() > 1) {
+        combine_levels_(sort);
+    }
+}
+
+void MinimizeConstraint::combine_levels_(bool sort) {
+    std::map<var_t, std::vector<LexCoefficient::Term>> terms;
+    size_t size = 0;
+    for (size_t i = 0; i != levels_.size(); ++i) {
+        for (auto [co, var] : levels_[i].co_vars) {
+            terms[var].push_back({static_cast<uint32_t>(i), co});
+            ++size;
+        }
+    }
+    // Note: The coefficients refer to the terms, which must not be moved.
+    lex_terms_.reserve(size);
+    lex_co_vars_.reserve(terms.size());
+    for (auto const &[var, var_terms] : terms) {
+        auto offset = lex_terms_.size();
+        lex_terms_.insert(lex_terms_.end(), var_terms.begin(), var_terms.end());
+        lex_co_vars_.emplace_back(std::span{lex_terms_}.subspan(offset), var);
+    }
+    if (sort) {
+        std::ranges::stable_sort(lex_co_vars_, [](auto const &a, auto const &b) -> bool {
+            // compare the first values because they determine the slack
+            auto key = [](LexCoefficient co) -> auto { return std::pair{co.level(0), -std::abs(co.value(0))}; };
+            return key(a.first) < key(b.first);
+        });
     }
 }
 

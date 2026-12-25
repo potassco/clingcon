@@ -24,6 +24,7 @@
 
 #pragma once
 
+#include <clingcon/lexicographic.hh>
 #include <clingcon/solver.hh>
 
 #include <clingo/core.hh>
@@ -186,6 +187,8 @@ class MinimizeConstraint final : public AbstractConstraint {
         CoVarVec co_vars; //!< the coefficient/variable pairs of the level
     };
     using Levels = std::vector<Level>;
+    //! Pairs of coefficient vectors and variables.
+    using LexCoVarVec = std::vector<std::pair<LexCoefficient, var_t>>;
 
     //! Create a new minimize constraint.
     //!
@@ -205,11 +208,23 @@ class MinimizeConstraint final : public AbstractConstraint {
     //! Get the levels ordered by descending priority.
     [[nodiscard]] auto levels() const -> Levels const & { return levels_; }
 
+    //! Get the constraint as a single sum with coefficient vectors.
+    //!
+    //! The sum is only available if there is more than one level.
+    [[nodiscard]] auto lex_co_vars() const -> LexCoVarVec const & { return lex_co_vars_; }
+
   private:
     MinimizeConstraint(Levels levels, bool sort);
 
+    //! Combine the levels into one sum with coefficient vectors.
+    void combine_levels_(bool sort);
+
     //! The levels of the constraint.
     Levels levels_;
+    //! The values of the coefficient vectors.
+    std::vector<LexCoefficient::Term> lex_terms_;
+    //! The sum over all levels.
+    LexCoVarVec lex_co_vars_;
 };
 
 //! Class to capture terms of form `a_0*x_0 + ... + a_n * x_n + fixed` in

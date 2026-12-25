@@ -25,6 +25,7 @@
 #ifndef CLINGCON_VIEW_H
 #define CLINGCON_VIEW_H
 
+#include <clingcon/lexicographic.hh>
 #include <clingcon/solver.hh>
 
 #include <algorithm>
@@ -137,6 +138,14 @@ template <class F> auto with_view(VarState &vs, val_t co, F &&f) -> decltype(aut
         return std::forward<F>(f)(View<false>{vs}, static_cast<sum_t>(co));
     }
     return std::forward<F>(f)(View<true>{vs}, -static_cast<sum_t>(co));
+}
+
+//! Overload of the above function for coefficient vectors.
+template <class F> auto with_view(VarState &vs, LexCoefficient co, F &&f) -> decltype(auto) {
+    if (co.positive()) {
+        return std::forward<F>(f)(View<false>{vs}, co);
+    }
+    return std::forward<F>(f)(View<true>{vs}, -co);
 }
 
 //! Calculate the lower and upper bound of a linear term.
