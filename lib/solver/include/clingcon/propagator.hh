@@ -120,7 +120,7 @@ class Propagator final : public Clingo::Heuristic {
     [[nodiscard]] auto do_decide(Clingo::Assignment assign, lit_t fallback) -> lit_t override;
 
     //! Determine if the given variable should be shown.
-    [[nodiscard]] auto shown(var_t var) -> bool;
+    [[nodiscard]] auto shown(var_t var) const -> bool;
 
     //! Get the map from indices to variable names.
     [[nodiscard]] auto var_map() const -> VarMap const & { return var_map_; }
@@ -176,6 +176,9 @@ class Propagator final : public Clingo::Heuristic {
         }
         return solver_(0);
     }
+
+    //! Determine if the variable with the given symbol should be shown.
+    [[nodiscard]] auto shown_(var_t var, Clingo::Symbol const &sym) const -> bool;
 
     //! Add collected statistics in stats to the clingo's statistics.
     static void add_statistics_(Clingo::Stats root, Statistics &stats);

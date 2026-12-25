@@ -222,25 +222,25 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
 } // namespace
 
 void Propagator::on_model(Clingo::Model &model) {
-    std::vector<Clingo::Symbol> symbols_;
-    for (auto const &[sym, var] : sym_map_) {
-        if (shown(var)) {
+    std::vector<Clingo::Symbol> symbols;
+    for (auto const &[var, sym] : var_map_) {
+        if (shown_(var, sym)) {
             auto value = Clingo::Number(get_value(var, model.thread_id()));
-            symbols_.emplace_back(Clingo::Function(lib_, "__csp", {sym, value}));
+            symbols.emplace_back(Clingo::Function(lib_, "__csp", {sym, value}));
         }
     }
 
     if (has_minimize()) {
         auto bound = get_minimize_value(model.thread_id());
         auto value = Clingo::String(lib_, std::to_string(bound));
-        symbols_.emplace_back(Clingo::Function(lib_, "__csp_cost", {value}));
+        symbols.emplace_back(Clingo::Function(lib_, "__csp_cost", {value}));
         if (bound <= minimize_bound_.load(std::memory_order_relaxed)) {
             stats_step_.cost = bound;
             update_minimize(bound - 1);
         }
     }
 
-    model.extend(symbols_);
+    model.extend(symbols);
 }
 
 void Propagator::on_statistics(Clingo::Stats step, Clingo::Stats accu) {
@@ -550,22 +550,15 @@ auto Propagator::do_decide(Clingo::Assignment assign, lit_t fallback) -> lit_t {
     return solver_(assign.thread_id()).decide(assign, fallback);
 }
 
-auto Propagator::shown(var_t var) -> bool {
+auto Propagator::shown(var_t var) const -> bool {
     auto sym = get_symbol(var);
-    if (!sym.has_value()) {
-        return false;
-    }
+    return sym.has_value() && shown_(var, *sym);
+}
 
-    if (!show_) {
-        return true;
-    }
-
-    if (show_variable_.contains(var)) {
-        return true;
-    }
-
-    return sym->type() == Clingo::SymbolType::function &&
-           show_signature_.contains(Sig(sym->name(), sym->arguments().size()));
+auto Propagator::shown_(var_t var, Clingo::Symbol const &sym) const -> bool {
+    return !show_ || show_variable_.contains(var) ||
+           (sym.type() == Clingo::SymbolType::function &&
+            show_signature_.contains(Sig(sym.name(), sym.arguments().size())));
 }
 
 auto Propagator::get_index(Clingo::Symbol const &sym) const -> std::optional<var_t> {
