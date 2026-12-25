@@ -64,6 +64,24 @@ jobs:
           cmake --install build --config Release
           python scripts/conda/run_test.py
 
+  # NOTE: tests the Python implementation not covered by the other jobs; wheels
+  # for all platforms are built when deploying packages
+  wheel-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      # NOTE: work in progress packages of clingo are on TestPyPI
+      - name: Build and test wheel
+        uses: pypa/cibuildwheel@v4.3.0
+        env:
+          CIBW_BUILD: pp312-manylinux_x86_64
+          CIBW_ENVIRONMENT: PIP_EXTRA_INDEX_URL=https://test.pypi.org/simple/
+          CIBW_INHERIT: "environment: append"
+
   # NOTE: clingo is instrumented, too; its flags are propagated to clingcon via
   # the interface of the installed library
   sanitizer-test:
