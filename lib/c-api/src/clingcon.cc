@@ -703,6 +703,10 @@ struct clingcon_theory {
     //! This requires that solutions are passed to the theory and that just one
     //! optimal solution is computed. Otherwise, clasp could find the same
     //! solution over and over again.
+    //!
+    //! Note: Programs that register the options of the theory are considered
+    //! applications. If they solve on their own, they have to pass solutions to
+    //! the theory when optimizing.
     void configure_enumeration(Clingo::Control &ctl) {
         auto cnf = ctl.config()["solve"];
         // Note: Theory atoms are not available in later steps.
@@ -723,8 +727,8 @@ struct clingcon_theory {
     //! Remove this once the problem is fixed in clasp.
     void warn_record(Clingo::Control &ctl) {
         auto cnf = ctl.config()["solve"];
-        if (!warned_record && cnf["enum_mode"].value() == "record" && cnf["models"].value() != "1" &&
-            cnf["models"].value() != "-1") {
+        if (!warned_record && ctl.base().theory().size() > 0 && cnf["enum_mode"].value() == "record" &&
+            cnf["models"].value() != "1" && cnf["models"].value() != "-1") {
             ctl.logger().log(Clingo::MessageCode::warn, "solutions and optima might be missed with --enum-mode=record");
             warned_record = true;
         }

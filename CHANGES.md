@@ -17,7 +17,7 @@
 - add option `--bisect-opt` to bisect the costs of objectives
 - report how many targets are reached, refuted, and given up for each priority when bisecting costs in the statistics (`Targets`)
 - prefer values with small costs for variables in objectives (`--sign-opt`)
-- select `--enum-mode=user` in the `clingcon` application when optimizing, which often speeds up the search
+- select `--enum-mode=user` in the `clingcon` application when optimizing, which often speeds up the search for objectives that are not translated
 - report costs in the statistics as array `Costs` with one value per priority (replaces `Cost`)
 - translate small objectives by default (`--translate-opt=10000`); their costs are printed as `Optimization` instead of `Cost`
 - warn about mixing `#minimize` with `&minimize` constraints that are not translated

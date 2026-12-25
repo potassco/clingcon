@@ -257,6 +257,7 @@ TEST_CASE("enum mode warning", "[clingo]") {
     REQUIRE(warnings({"--enum-mode=record"}, "&dom { 0..3 } = x.") == 0);
     REQUIRE(warnings({"0", "--enum-mode=bt"}, "&dom { 0..3 } = x.") == 0);
     REQUIRE(warnings({"0"}, "&dom { 0..3 } = x.") == 0);
+    REQUIRE(warnings({"0", "--enum-mode=record"}, "{a; b}.") == 0);
 }
 
 TEST_CASE_METHOD(Fixture, "solving not_equal", "[clingo]") {
