@@ -29,7 +29,6 @@
 #include <array>
 #include <functional>
 #include <map>
-#include <ranges>
 #include <stdexcept>
 
 namespace Clingcon {
@@ -561,7 +560,7 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
         }
         auto const &co_vars = levels[progress.level].co_vars;
         if (progress.upper) {
-            return propagate_bound_(solver, cc, co_vars, *progress.upper, -constraint_.guard(progress));
+            return propagate_bound_(solver, cc, co_vars, *progress.upper, -constraint_.guards().literal(progress));
         }
         return progress.level + 1 == levels.size() ? propagate_bound_(solver, cc, co_vars, bound.back())
                                                    : propagate_bound_(solver, cc, constraint_.lex_co_vars(), bound);
@@ -674,7 +673,6 @@ auto SumConstraint::create_state() -> UniqueConstraintState {
 
 MinimizeConstraint::MinimizeConstraint(Levels levels, bool sort, LevelGuards guards)
     : levels_{std::move(levels)}, guards_{std::move(guards)} {
-    assert(guards_.empty() || guards_.levels.size() == levels_.size());
     assert(std::ranges::is_sorted(levels_, std::greater{}, &Level::priority));
     if (sort) {
         for (auto &level : levels_) {
@@ -711,74 +709,6 @@ void MinimizeConstraint::combine_levels_(bool sort) {
             return key(a.first) < key(b.first);
         });
     }
-}
-
-auto MinimizeConstraint::guard(MinimizeProgress const &progress) const -> lit_t {
-    if (progress.level < guards_.levels.size()) {
-        auto const &guards = guards_.levels[progress.level].guards;
-        return progress.step < guards.size() ? guards[progress.step] : 0;
-    }
-    return 0;
-}
-
-auto MinimizeConstraint::update(Clingo::Assignment const &ass, SharedBound &shared, MinimizeState &state) const
-    -> bool {
-    auto &[bound, version, progress] = state;
-    if (guards_.empty()) {
-        return shared.load(version, bound);
-    }
-
-    // Note: A guard can also be false because of a decision or an assumption
-    // about a part of the search space, which does not refute it.
-    auto fact_level = ass.is_true(guards_.fact) ? ass.level(guards_.fact) : 0;
-    assert(fact_level <= 1);
-    auto refuted = [&ass, fact_level](lit_t lit) -> bool {
-        return lit != 0 && ass.is_false(lit) && ass.level(lit) <= fact_level;
-    };
-
-    auto changed = false;
-    auto old = progress;
-    progress.upper.reset();
-    while (progress.level < levels_.size()) {
-        // Note: Guards are refuted w.r.t. bounds that might not have been
-        // loaded yet. Hence, the guard has to be inspected first.
-        auto lit = guard(progress);
-        auto is_refuted = refuted(lit);
-        changed = shared.load(version, bound) || changed;
-        if (bound.empty()) {
-            break;
-        }
-        auto const &level = guards_.levels[progress.level];
-        progress.lower = std::max(progress.lower, level.lower);
-        auto is_bisecting = progress.step < level.bisect;
-        if (is_refuted && is_bisecting) {
-            auto target = shared.bisect(progress.level, progress.step, progress.lower);
-            progress.lower = std::max(progress.lower, target + 1);
-            ++progress.step;
-        } else if (is_refuted || SharedBound::improving_cost(bound, progress.level) < progress.lower) {
-            // the best cost is optimal
-            progress = {.level = progress.level + 1};
-        } else {
-            if (lit != 0 && ass.is_true(lit)) {
-                progress.upper = is_bisecting ? shared.bisect(progress.level, progress.step, progress.lower)
-                                              : SharedBound::improving_cost(bound, progress.level);
-            }
-            break;
-        }
-    }
-    return changed || old != progress;
-}
-
-auto MinimizeConstraint::decide(Clingo::Assignment const &ass, MinimizeState const &state) const -> lit_t {
-    auto step = state.progress.step;
-    for (auto const &level : guards_.levels | std::views::drop(state.progress.level)) {
-        for (auto lit : level.guards | std::views::drop(std::exchange(step, 0))) {
-            if (!ass.is_true(lit) && !ass.is_false(lit)) {
-                return lit;
-            }
-        }
-    }
-    return 0;
 }
 
 auto MinimizeConstraint::create_state() -> UniqueConstraintState {

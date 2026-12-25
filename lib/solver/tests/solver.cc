@@ -34,30 +34,6 @@ using namespace Clingcon;
 
 // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers)
 
-TEST_CASE("shared bound", "[solver]") { // NOLINT
-    SharedBound shared;
-    REQUIRE(shared.improve({10, 5}));
-    // the first level can stay the same but the last one has to improve
-    REQUIRE(SharedBound::improving_cost({10, 4}, 0) == 9);
-    REQUIRE(SharedBound::improving_cost({10, 4}, 1) == 4);
-    REQUIRE(shared.bisect(0, 0, 0) == 4);
-    REQUIRE(shared.bisect(1, 0, -10) == -3);
-    // targets do not change until there is a cost smaller than or equal to them
-    REQUIRE(shared.improve({5, 8}));
-    REQUIRE(shared.bisect(0, 0, 0) == 4);
-    REQUIRE(shared.improve({4, 8}));
-    REQUIRE(shared.bisect(0, 0, 0) == 1);
-    // the next step starts above the refuted target
-    REQUIRE(shared.bisect(0, 1, 2) == 2);
-    // there is just one or no value left
-    REQUIRE(shared.bisect(0, 2, 3) == 3);
-    REQUIRE(shared.bisect(0, 3, 4) == 3);
-    REQUIRE(!shared.improve({5, 0}));
-    shared.reset();
-    REQUIRE(shared.improve({-6}));
-    REQUIRE(shared.bisect(0, 0, -10) == -9);
-}
-
 TEST_CASE("varstate", "[varstate]") { // NOLINT
     auto n = 3;
     VarState vs(0, -n, n);

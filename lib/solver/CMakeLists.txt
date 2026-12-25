@@ -6,6 +6,7 @@ set(header-group-clingcon
     "include/clingcon/constraints.hh"
     "include/clingcon/interval_set.hh"
     "include/clingcon/lexicographic.hh"
+    "include/clingcon/objective.hh"
     "include/clingcon/parsing.hh"
     "include/clingcon/propagator.hh"
     "include/clingcon/solver.hh"
@@ -23,6 +24,7 @@ set(source-group
     "src/distinct.cc"
     "src/linear.cc"
     "src/nonlinear.cc"
+    "src/objective.cc"
     "src/parsing.cc"
     "src/propagator.cc"
     "src/solver.cc")
@@ -39,6 +41,7 @@ set(test-group
     "tests/interval_set.cc"
     "tests/lexicographic.cc"
     "tests/money.cc"
+    "tests/objective.cc"
     "tests/parsing.cc"
     "tests/solve.hh"
     "tests/solver.cc"

@@ -28,14 +28,13 @@
 #include <clingcon/clause_creator.hh>
 #include <clingcon/config.hh>
 #include <clingcon/interval_set.hh>
+#include <clingcon/objective.hh>
 #include <clingcon/statistics.hh>
 #include <clingcon/types.hh>
 
-#include <atomic>
 #include <functional>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -50,107 +49,6 @@ namespace Clingcon {
 
 struct Destroy {
     template <class T> void operator()(T *x) const;
-};
-
-//! Bound of the minimize constraint shared between threads.
-class SharedBound {
-  public:
-    //! Remove the bound.
-    //!
-    //! This function must not be called during search.
-    void reset() {
-        version_ = 0;
-        bound_.clear();
-        targets_.clear();
-    }
-
-    //! Require costs to be strictly smaller than the given one.
-    //!
-    //! Returns false if the cost exceeds the current bound.
-    auto improve(CostVec cost) -> bool {
-        assert(!cost.empty());
-        std::scoped_lock lock{mutex_};
-        if (!bound_.empty() && cost > bound_) {
-            return false;
-        }
-        bound_ = std::move(cost);
-        --bound_.back();
-        ++version_;
-        return true;
-    }
-
-    //! Update the given bound and version if there is a newer bound.
-    //!
-    //! Returns true if there was a newer bound. The version of a missing bound
-    //! is zero.
-    auto load(uint64_t &version, CostVec &bound) const -> bool {
-        if (version_.load(std::memory_order_acquire) == version) {
-            return false;
-        }
-        std::scoped_lock lock{mutex_};
-        version = version_;
-        bound = bound_;
-        return true;
-    }
-
-    //! Get the current target for bisecting the cost on a level.
-    //!
-    //! The target is halfway between the lower bound and the largest improving
-    //! cost at the time it is calculated. All threads get the same target for
-    //! the same step, which only decreases if a better cost falls below it.
-    //! There must be a bound.
-    auto bisect(size_t level, size_t step, sum_t lower) -> sum_t {
-        std::scoped_lock lock{mutex_};
-        auto upper = improving_cost(bound_, level);
-        targets_.resize(bound_.size());
-        auto &targets = targets_[level];
-        if (targets.size() <= step) {
-            targets.resize(step + 1, std::numeric_limits<sum_t>::max());
-        }
-        if (targets[step] > upper) {
-            targets[step] = lower < upper ? midpoint(lower, upper) : upper;
-        }
-        return targets[step];
-    }
-
-    //! Get the largest cost that improves on the given level.
-    [[nodiscard]] static auto improving_cost(CostVec const &bound, size_t level) -> sum_t {
-        // Note: The bound of the last level is already smaller than its cost.
-        return bound[level] - (level + 1 < bound.size() ? 1 : 0);
-    }
-
-  private:
-    mutable std::mutex mutex_;
-    std::atomic<uint64_t> version_{0};
-    CostVec bound_;
-    std::vector<CostVec> targets_;
-};
-
-//! The progress when optimizing levels one after the other.
-struct MinimizeProgress {
-    size_t level{0}; //!< the current level; all levels before are optimal
-    size_t step{0};  //!< the index of the current guard of the level
-    //! A lower bound for the cost on the current level.
-    sum_t lower{std::numeric_limits<sum_t>::min()};
-    //! An upper bound for the cost on the current level.
-    //!
-    //! It only holds if the current guard is true and is unset otherwise.
-    std::optional<sum_t> upper;
-
-    friend auto operator==(MinimizeProgress const &a, MinimizeProgress const &b) -> bool = default;
-};
-
-//! Thread specific state of the minimize constraint.
-struct MinimizeState {
-    //! Current bound of the minimize constraint.
-    //!
-    //! There is one value per level of the constraint. It is empty if there is
-    //! no bound yet.
-    CostVec bound;
-    //! The version of the bound. See SharedBound::load.
-    uint64_t version{0};
-    //! The progress when optimizing levels one after the other.
-    MinimizeProgress progress;
 };
 
 class Solver;
