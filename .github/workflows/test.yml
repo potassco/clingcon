@@ -63,3 +63,79 @@ jobs:
         run: |
           cmake --install build --config Release
           python scripts/conda/run_test.py
+
+  # NOTE: clingo is instrumented, too; its flags are propagated to clingcon via
+  # the interface of the installed library
+  sanitizer-test:
+    runs-on: ubuntu-latest
+    env:
+      CC: clang
+      CXX: clang++
+      C_FLAGS: "-O1 -gline-tables-only"
+      CXX_FLAGS: "-O1 -gline-tables-only -D_GLIBCXX_ASSERTIONS"
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Checkout clingo
+        id: clingo
+        uses: actions/checkout@v6
+        with:
+          repository: potassco/clingo
+          ref: wip-20
+          path: clingo
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-rt-dev ninja-build python3-dev python3-pytest re2c
+          echo "CLANG_VERSION=$(clang -dumpversion)" >> "$GITHUB_ENV"
+
+      - name: Cache clingo
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: install
+          key: clingo-sanitizer-${{ env.CLANG_VERSION }}-${{ steps.clingo.outputs.commit }}-${{ hashFiles('.github/workflows/test.yml') }}
+
+      # NOTE: the application is needed for the library to use Python in
+      # applications
+      - name: Build clingo
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          cmake -S clingo -B build-clingo -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_FLAGS_RELWITHDEBINFO="$C_FLAGS" \
+            -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="$CXX_FLAGS" \
+            -DCMAKE_INSTALL_PREFIX="$PWD/install" \
+            -DCLINGO_SANITIZE="address;undefined" \
+            -DCLINGO_BUILD_APP=On \
+            -DCLINGO_BUILD_EXAMPLES=Off \
+            -DCLASP_BUILD_APP=Off \
+            -DPython_EXECUTABLE=/usr/bin/python3
+          cmake --build build-clingo
+          cmake --install build-clingo
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_FLAGS_RELWITHDEBINFO="$C_FLAGS" \
+            -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="$CXX_FLAGS" \
+            -DCMAKE_PREFIX_PATH="$PWD/install" \
+            -DCLINGCON_BUILD_TESTS=On \
+            -DCLINGCON_BUILD_APP=On \
+            -DPython_EXECUTABLE=/usr/bin/python3 \
+            -DPYTEST_EXECUTABLE="$PWD/clingo/scripts/pytest-asan.sh"
+
+      - name: Build
+        run: |
+          cmake --build build
+
+      - name: Test
+        run: |
+          ctest --test-dir build --output-on-failure --timeout 120 -j "$(nproc)"
