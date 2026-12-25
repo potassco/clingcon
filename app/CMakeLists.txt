@@ -35,6 +35,22 @@ if(CLINGCON_BUILD_TESTS)
     endfunction()
     set(tests "${CMAKE_CURRENT_SOURCE_DIR}/tests")
     add_app_test(incmode 10 "x\\(3\\)=5.*Calls +: 4" "${tests}/incmode.lp")
+    # check the results of the examples
+    set(examples "${CLINGCON_SOURCE_DIR}/examples")
+    set(fs "${examples}/flowshop")
+    foreach(encoding fsD fsE fsT)
+        add_app_test(${encoding} 30 "Cost: 16[\r\n]+SATISFIABLE"
+            "${fs}/${encoding}.lp" "${fs}/fsI.lp" "${tests}/bound.lp" 0)
+    endforeach()
+    add_app_test(fsO 30 "Cost: 16[\r\n]+SATISFIABLE" "${fs}/fsO.lp" "${fs}/fsI.lp" 0)
+    add_app_test(fsG-unsat 20 "UNSATISFIABLE" "${fs}/fsG.lp" "${fs}/fsI.lp" -c bound=15 0)
+    add_app_test(fsG 30 "Models +: 13" "${fs}/fsG.lp" "${fs}/fsI.lp" -c bound=16 0)
+    add_app_test(golomb-ruler 30 "Models +: 8" "${examples}/golomb-ruler/golomb.lp" -c l=18 -c o=6 0)
+    add_app_test(knapsack 30 "Cost: -13[\r\n]+SATISFIABLE" "${examples}/knapsack/knapsack.lp" 0)
+    add_app_test(move 30 "Cost: 15[\r\n]+SATISFIABLE" "${examples}/move/encoding.lp" 0)
+    add_app_test(n-queens 30 "Models +: 4" "${examples}/n-queens/encoding.lp" -c n=6 0)
+    add_app_test(send-more-money 30 "d=7 e=5 m=1 n=6 o=0 r=8 s=9 y=2.*Models +: 1"
+        "${examples}/send-more-money/encoding.lp" 0)
     # NOTE: on macOS, applications in the build tree do not reliably find Python
     # if clingo has been installed with conda; there, the installed application
     # is tested (see scripts/conda/run_test.py)
