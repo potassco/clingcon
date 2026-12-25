@@ -670,7 +670,8 @@ TEST_CASE_METHOD(Fixture, "large values", "[solving]") {
         ctl.ground();
 
         auto hnd = SolveEventHandler{prp};
-        REQUIRE(ctl.solve({}, std::ref(hnd)).satisfiable());
+        auto res = ctl.solve({}, std::ref(hnd));
+        REQUIRE(res.satisfiable());
         auto num = static_cast<int>(hnd.models.size());
         if (str.find("&minimize") == std::string::npos) {
             return {num, 0};
@@ -696,6 +697,15 @@ TEST_CASE_METHOD(Fixture, "large values", "[solving]") {
         prg = "&dom{100000..100002} = x. &minimize{ 100000*x }.";
         REQUIRE(run(prg, 0, 0).second == 10000000000.0);
         REQUIRE(run(prg, 0, max).second == 10000000000.0);
+    }
+    SECTION("range of objectives") {
+        // the difference between the smallest and largest cost has to be
+        // representable
+        std::string const dom = "&dom{0..1} = x(X) :- X=1..5. ";
+        REQUIRE(run(dom + "&minimize{ 1073741823*x(X) : X=1..4 }.", 0, 0).second == 0.0);
+        REQUIRE_THROWS_AS(run(dom + "&minimize{ 1073741823*x(X) : X=1..5 }.", 0, 0), std::exception);
+        // each level has its own range
+        REQUIRE(run(dom + "&minimize{ 1073741823*x(X)@X : X=1..5 }.", 0, 0).second == 0.0);
     }
     SECTION("translate fixed objectives") {
         auto check = [this](uint32_t translate_minimize) -> bool {

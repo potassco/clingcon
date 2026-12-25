@@ -182,6 +182,7 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
             MinimizeConstraint::Levels levels;
             for (auto &[priority, elems] : minimize_elems_) {
                 auto adjust = simplify(elems, true);
+                check_range_(elems);
                 levels.push_back({priority, adjust, std::move(elems)});
             }
             minimize_ = MinimizeConstraint::create(std::move(levels), propagator_.config().sort_constraints);
@@ -191,6 +192,18 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
     }
 
   private:
+    //! Check that differences between values of the sum are representable.
+    //!
+    //! This is necessary for objectives because their bounds are previous
+    //! values of the sum.
+    static void check_range_(CoVarVec const &elems) {
+        sum_t range = 0;
+        for (auto const &co_var : elems) {
+            auto co = std::abs(static_cast<sum_t>(co_var.first));
+            range = safe_add<sum_t>(range, safe_mul<sum_t>(co, MAX_VAL - MIN_VAL));
+        }
+    }
+
     //! Add constraint `lit -> elems <= rhs_a || -elems <= rhs_b`.
     //!
     //! The two inequalities must exclude each other. This ensures that the

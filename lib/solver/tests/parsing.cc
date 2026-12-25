@@ -274,6 +274,15 @@ TEST_CASE_METHOD(Fixture, "parsing simplify") {
     REQUIRE_THROWS_AS(simplify({{std::numeric_limits<int>::max(), 0}, {std::numeric_limits<int>::max(), 0}}),
                       std::overflow_error);
     REQUIRE_THROWS_AS(simplify({{std::numeric_limits<int>::min(), INVALID_VAR}}), std::overflow_error);
+    // the difference between a sum and a bound has to be representable
+    CoVarVec large;
+    for (var_t var = 0; var != 8; ++var) {
+        large.emplace_back(MAX_VAL, var);
+    }
+    large.emplace_back(15, 8);
+    REQUIRE(simplify(large).first == large);
+    large.back().first = 16;
+    REQUIRE_THROWS_AS(simplify(large), std::underflow_error);
 }
 
 TEST_CASE_METHOD(Fixture, "parsing transform") {

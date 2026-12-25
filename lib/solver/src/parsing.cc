@@ -1266,8 +1266,9 @@ auto simplify(CoVarVec &vec, bool drop_zero) -> val_t {
 
     // overflow checking (maybe put in separate function)
     check_valid_value(rhs);
-    sum_t min = rhs;
-    sum_t max = rhs;
+    // Note: There has to be room to subtract the sum from any valid bound.
+    sum_t min = MIN_VAL;
+    sum_t max = MAX_VAL;
     for (auto co_var : vec) {
         check_valid_value(co_var.first);
         min = safe_add<sum_t>(min, safe_mul<sum_t>(co_var.first, co_var.first > 0 ? MIN_VAL : MAX_VAL));
