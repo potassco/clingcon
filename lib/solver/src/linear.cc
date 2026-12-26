@@ -78,8 +78,8 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     //! The given function adds literals to reasons that are necessary to obtain
     //! the upper bound of the sum.
     template <class E, class S, class F>
-    [[nodiscard]] static auto propagate_(Solver &solver, AbstractClauseCreator &cc, E const &elements, S const &slack,
-                                         F explain) -> bool {
+    [[nodiscard]] auto propagate_(Solver &solver, AbstractClauseCreator &cc, E const &elements, S const &slack,
+                                  F explain) -> bool {
         for (auto [co, var] : elements) {
             if (!with_view(solver.var_state(var), co, [&, var = var](auto view, auto co) -> bool {
                     return propagate_(solver, cc, elements, slack, explain, var, view, co);
@@ -111,8 +111,8 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
   private:
     //! Propagate the upper bound of the given view.
     template <class E, class S, class F, class V, class C>
-    [[nodiscard]] static auto propagate_(Solver &solver, AbstractClauseCreator &cc, E const &elements, S const &slack,
-                                         F &explain, var_t var, V view, C co) -> bool {
+    [[nodiscard]] auto propagate_(Solver &solver, AbstractClauseCreator &cc, E const &elements, S const &slack,
+                                  F &explain, var_t var, V view, C co) -> bool {
         auto ass = cc.assignment();
 
         // no value violates the constraint
@@ -150,7 +150,44 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
 
         // Literals might not be propagated on level 0.
         assert(ass.is_true(lit) || ass.decision_level() == 0);
-        return true;
+
+        // Note: Minimize constraints are excluded because their bounds change.
+        if constexpr (!tagged) {
+            auto limit = solver.config().cycle_limit();
+            return limit == 0 || !solver.cycle_detector().record(var, !V::negated, constraint_, limit) ||
+                   check_cycle_(solver, cc, var, !V::negated);
+        } else {
+            return true;
+        }
+    }
+
+    //! Look for a cycle of constraints that keep tightening the given bound.
+    //!
+    //! Returns false if there is a cycle whose constraints cannot be satisfied
+    //! given the current bounds.
+    [[nodiscard]] static auto check_cycle_(Solver &solver, AbstractClauseCreator &cc, var_t var, bool upper) -> bool {
+        auto ass = cc.assignment();
+        auto cycle = Cycle{};
+        if (!solver.cycle_detector().find(ass, var, upper, cycle)) {
+            return true;
+        }
+        auto slack = cycle.rhs - calculate_bounds(solver, cycle.elements).first;
+        if (slack >= 0) {
+            return true;
+        }
+        ++solver.statistics().cycles;
+        auto &reason = solver.temp_reason();
+        if (!add_reason_(solver, cc, cycle.elements, slack, reason)) {
+            return false;
+        }
+        for (auto const *constraint : cycle.constraints) {
+            if (!ass.is_fixed(constraint->literal())) {
+                reason.emplace_back(-constraint->literal());
+            }
+        }
+        // Note: During initialization, clauses are added later. Propagating
+        // stops tightening bounds right away.
+        return add_clause_(cc, reason) && cc.propagate();
     }
 
     //! Add the reason literal for the given variable unless it is fixed.
@@ -624,8 +661,8 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
     //!
     //! If there is a literal, it is added to all clauses.
     template <class E, class S>
-    [[nodiscard]] static auto propagate_bound_(Solver &solver, AbstractClauseCreator &cc, E const &elements, S slack,
-                                               std::optional<lit_t> lit = std::nullopt) -> bool {
+    [[nodiscard]] auto propagate_bound_(Solver &solver, AbstractClauseCreator &cc, E const &elements, S slack,
+                                        std::optional<lit_t> lit = std::nullopt) -> bool {
         for (auto [co, var] : elements) {
             with_view(solver.var_state(var), co,
                       [&slack](auto view, auto co) -> void { add_multiple(slack, co, -view.lower()); });

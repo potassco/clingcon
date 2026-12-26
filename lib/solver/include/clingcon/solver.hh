@@ -27,6 +27,7 @@
 
 #include <clingcon/clause_creator.hh>
 #include <clingcon/config.hh>
+#include <clingcon/cycles.hh>
 #include <clingcon/interval_set.hh>
 #include <clingcon/objective.hh>
 #include <clingcon/statistics.hh>
@@ -553,6 +554,9 @@ class Solver {
     //! where a model has been found.
     [[nodiscard]] auto get_value(var_t var) const -> val_t;
 
+    //! Get the detector for cycles of sum constraints.
+    [[nodiscard]] auto cycle_detector() -> CycleDetector & { return cycle_detector_; }
+
     //! Get the state of the minimize constraint.
     [[nodiscard]] auto minimize_state() -> MinimizeState & { return minimize_state_; }
 
@@ -821,6 +825,8 @@ class Solver {
     uint32_t split_last_{0};
     //! Offset to speed up Solver::simplify.
     uint32_t trail_offset_{0};
+    //! Detector for cycles of sum constraints.
+    CycleDetector cycle_detector_;
     //! State of the minimize constraint.
     MinimizeState minimize_state_;
     //! The minimize constraint might not have been fully propagated below this

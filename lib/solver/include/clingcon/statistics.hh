@@ -78,6 +78,7 @@ struct SolverStatistics {
         refined_reason += stats.refined_reason;
         introduced_reason += stats.introduced_reason;
         literals += stats.literals;
+        cycles += stats.cycles;
     }
 
     double time_propagate{0};
@@ -86,6 +87,7 @@ struct SolverStatistics {
     uint64_t refined_reason{0};
     uint64_t introduced_reason{0};
     uint64_t literals{0};
+    uint64_t cycles{0}; //!< number of conflicts due to cycles of constraints
 };
 
 //! Statistics about the targets to bisect costs on a level.

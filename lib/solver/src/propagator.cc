@@ -420,6 +420,7 @@ void Propagator::add_statistics_(Clingo::Stats root, Statistics &stats) {
         thread.insert("Refined reason", StatsType::value) = static_cast<double>(solver_stat.refined_reason);
         thread.insert("Introduced reason", StatsType::value) = static_cast<double>(solver_stat.introduced_reason);
         thread.insert("Literals introduced", StatsType::value) = static_cast<double>(solver_stat.literals);
+        thread.insert("Cycles", StatsType::value) = static_cast<double>(solver_stat.cycles);
     }
 }
 

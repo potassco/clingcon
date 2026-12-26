@@ -105,10 +105,8 @@ class Solver::Level {
     //! This includes undoing changed bounds of variables clearing constraints
     //! that where not propagated on the current decision level.
     void undo(Solver &solver) const {
-        undo_bounds_(solver, solver.lower_changes_, undo_lower_offset_,
-                     [](VarState &vs) -> Bound & { return vs.lower(); });
-        undo_bounds_(solver, solver.upper_changes_, undo_upper_offset_,
-                     [](VarState &vs) -> Bound & { return vs.upper(); });
+        undo_bounds_<false>(solver, solver.lower_changes_, undo_lower_offset_);
+        undo_bounds_<true>(solver, solver.upper_changes_, undo_upper_offset_);
 
         // inform constraints that maintain a state
         for (auto &[i, cs] : solver.undo_watches_ | std::views::drop(undo_watches_offset_)) {
@@ -195,10 +193,11 @@ class Solver::Level {
 
   private:
     //! Restore the lower or upper bounds of variables.
-    template <class F>
-    static void undo_bounds_(Solver &solver, BoundChanges &changes, size_t offset, F const &get_bound) {
+    template <bool upper> static void undo_bounds_(Solver &solver, BoundChanges &changes, size_t offset) {
         for (auto var : changes.undo | std::views::drop(offset)) {
-            get_bound(solver.var_state(var)).pop();
+            auto &vs = solver.var_state(var);
+            (upper ? vs.upper() : vs.lower()).pop();
+            solver.cycle_detector_.reset(var, upper);
         }
         changes.undo.resize(offset);
         changes.changed.clear();
@@ -307,6 +306,7 @@ void Solver::copy_state(Solver const &master) {
     litmap_ = master.litmap_;
 
     // copy constraint states and lookups
+    cycle_detector_.clear();
     c2cs_.clear();
     lit2cs_.clear();
     c2cs_.reserve(master.c2cs_.size());
@@ -472,6 +472,7 @@ void Solver::remove_constraint(AbstractConstraint &constraint) {
 
 template <class F> void Solver::remove_constraints_(F const &in_removed) {
     level_().remove_constraints(*this, in_removed);
+    cycle_detector_.clear();
     for (auto &[lit, states] : lit2cs_) {
         erase_if(states, [&](auto *cs) -> bool { return in_removed(*cs); });
     }

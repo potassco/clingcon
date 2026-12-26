@@ -4,6 +4,7 @@ set(header-group-clingcon
     "include/clingcon/clause_creator.hh"
     "include/clingcon/config.hh"
     "include/clingcon/constraints.hh"
+    "include/clingcon/cycles.hh"
     "include/clingcon/interval_set.hh"
     "include/clingcon/lexicographic.hh"
     "include/clingcon/objective.hh"
@@ -21,6 +22,7 @@ set(header
 # [[[source: src
 set(ide_source_group "Source Files")
 set(source-group
+    "src/cycles.cc"
     "src/disjoint.cc"
     "src/distinct.cc"
     "src/linear.cc"
@@ -39,6 +41,7 @@ set(ide_test_group "Test Files")
 set(test-group
     "tests/assumptions.cc"
     "tests/csp.cc"
+    "tests/cycles.cc"
     "tests/fs.cc"
     "tests/interval_set.cc"
     "tests/lexicographic.cc"

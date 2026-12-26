@@ -84,6 +84,7 @@ constexpr bool DEFAULT_LITERALS_ONLY{false};
 constexpr double DEFAULT_WEIGHT_CONSTRAINT_RATIO{1.0};
 constexpr uint32_t DEFAULT_DISTINCT_LIMIT{1000};
 constexpr uint32_t DEFAULT_TRANSLATE_MINIMIZE{10000};
+constexpr uint32_t DEFAULT_CYCLE_LIMIT{8};
 constexpr OptScheme DEFAULT_OPT_SCHEME{OptScheme::Joint};
 constexpr double DEFAULT_TARGET_FACTOR{2};
 constexpr TargetLimit DEFAULT_TARGET_LIMIT{};
@@ -138,6 +139,7 @@ class Config {
     CLINGCON_CONFIG(uint64_t, clause_limit, DEFAULT_CLAUSE_LIMIT)
     CLINGCON_CONFIG(uint32_t, distinct_limit, DEFAULT_DISTINCT_LIMIT)
     CLINGCON_CONFIG(uint32_t, translate_minimize, DEFAULT_TRANSLATE_MINIMIZE)
+    CLINGCON_CONFIG(uint32_t, cycle_limit, DEFAULT_CYCLE_LIMIT)
     CLINGCON_CONFIG(val_t, min_int, DEFAULT_MIN_INT)
     CLINGCON_CONFIG(val_t, max_int, DEFAULT_MAX_INT)
 
@@ -205,6 +207,10 @@ class SolverConfig {
     [[nodiscard]] auto propagate_chain() const -> bool { return config_->propagate_chain(thread_id_); }
     [[nodiscard]] auto refine_reasons() const -> bool { return config_->refine_reasons(thread_id_); }
     [[nodiscard]] auto refine_introduce() const -> bool { return config_->refine_introduce(thread_id_); }
+    //! How often a bound has to be tightened before looking for a cycle.
+    //!
+    //! The search for cycles is disabled if the limit is zero.
+    [[nodiscard]] auto cycle_limit() const -> uint32_t { return config_->cycle_limit(); }
 
   private:
     Config const *config_;
