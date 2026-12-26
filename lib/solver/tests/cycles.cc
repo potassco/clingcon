@@ -116,4 +116,35 @@ TEST_CASE_METHOD(Fixture, "cycles keep solutions", "[solving]") {
             S({"x=0 y=0", "x=1 y=0", "x=1 y=1"}));
     REQUIRE(Fixture::solve("&sum{ x } <= y - 1. &sum{ y } <= z - 1. a :- &sum{ z } >= x.", 0, 2) ==
             S({"a x=0 y=1 z=2"}));
+    // the bounds of the objective are not part of cycles
+    REQUIRE(Fixture::solve("&sum{ x } <= 2*y - 1. &sum{ y } <= x. &minimize{ x }.", -2, 4) == S({"x=1 y=1"}));
+    REQUIRE(Fixture::solve("&sum{ x } <= 2*y - 1. &sum{ y } <= x. &maximize{ x }.", -2, 4) ==
+            S({"x=4 y=3", "x=4 y=4"}));
+    // sums on the cycle have large coefficients
+    REQUIRE(Fixture::solve("&sum{ 999999999*x } <= 1000000000*y - 1. &sum{ 999999998*y } <= 999999997*x - 1.", 0, 50)
+                .empty());
+}
+
+TEST_CASE_METHOD(Fixture, "cycles with multiple solve calls", "[solving]") {
+    REQUIRE(solve_multi("&sum{ x } <= 2*y - 1. &sum{ y } <= x. "
+                        "#program step1. { a }. &sum{ x } <= y - 1 :- a. "
+                        "#program step2. &sum{ x } <= 3.",
+                        {{"base", {}}, {"step1", {}}, {"step2", {}}}, -2, 4) ==
+            S({"x=1 y=1", "x=2 y=2", "x=3 y=2", "x=3 y=3", "x=4 y=3", "x=4 y=4", "---", "x=1 y=1", "x=2 y=2", "x=3 y=2",
+               "x=3 y=3", "x=4 y=3", "x=4 y=4", "---", "x=1 y=1", "x=2 y=2", "x=3 y=2", "x=3 y=3"}));
+}
+
+TEST_CASE_METHOD(Fixture, "rounding keeps solutions", "[solving]") {
+    REQUIRE(solve("&sum{ 2*x } <= 3.", 0, 3) == S({"x=0", "x=1"}));
+    REQUIRE(solve("&sum{ 2*x } >= 3.", 0, 3) == S({"x=2", "x=3"}));
+    REQUIRE(solve("&sum{ 2*x } = 3.", 0, 3).empty());
+    REQUIRE(solve("&sum{ 2*x } != 3.", 0, 1) == S({"x=0", "x=1"}));
+    // elements are counted repeatedly
+    REQUIRE(solve("&sum{ 2*x; 2*x } <= 6.", 0, 3) == S({"x=0", "x=1"}));
+    // variables on the right-hand side
+    REQUIRE(solve("&sum{ 4*x } <= 2*y + 1.", 0, 2) == S({"x=0 y=0", "x=0 y=1", "x=0 y=2", "x=1 y=2"}));
+    REQUIRE(solve("&sum{ 2*x } = 2*y + 1.", 0, 3).empty());
+    // conditional elements
+    REQUIRE(solve("{ a }. &sum{ 2*x: a; 4*y } <= 3.", 0, 1) == S({"a x=0 y=0", "a x=1 y=0", "x=0 y=0", "x=1 y=0"}));
+    REQUIRE(solve("{ a }. &sum{ 2*x: a; 4*y } = 3.", 0, 1).empty());
 }
