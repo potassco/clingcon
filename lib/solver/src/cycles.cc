@@ -74,7 +74,6 @@ class LinearSum {
 
     //! Get the elements and right hand side.
     void get(CoVarVec &elements, val_t &rhs) const {
-        elements.clear();
         elements.reserve(elements_.size());
         for (auto [var, co] : elements_) {
             elements.emplace_back(static_cast<val_t>(co), var);
@@ -127,11 +126,11 @@ auto CycleDetector::record(var_t var, bool upper, SumConstraint const &constrain
     return origin.count % limit == 0 && std::has_single_bit(origin.count / limit);
 }
 
-auto CycleDetector::find(Clingo::Assignment const &assignment, var_t var, bool upper, Cycle &cycle) -> bool {
+auto CycleDetector::find(Clingo::Assignment const &assignment, var_t var, bool upper) -> std::optional<Cycle> {
     if (!follow_(assignment, {var, upper})) {
-        return false;
+        return std::nullopt;
     }
-    cycle.constraints.clear();
+    auto cycle = Cycle{};
     for (auto node : path_) {
         auto const *constraint = origin_(node)->constraint;
         if (std::ranges::find(cycle.constraints, constraint) == cycle.constraints.end()) {
@@ -143,11 +142,11 @@ auto CycleDetector::find(Clingo::Assignment const &assignment, var_t var, bool u
     auto sum = LinearSum{*origin_(path_.front())->constraint};
     for (auto it = path_.begin() + 1; it != path_.end(); ++it) {
         if (!sum.eliminate(it->var, *origin_(*it)->constraint)) {
-            return false;
+            return std::nullopt;
         }
     }
     sum.get(cycle.elements, cycle.rhs);
-    return true;
+    return cycle;
 }
 
 auto CycleDetector::origin_(Node node) -> Origin * {

@@ -30,6 +30,7 @@
 #include <clingo/propagate.hh>
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 //! @file clingcon/cycles.hh
@@ -90,9 +91,9 @@ class CycleDetector {
 
     //! Find a cycle starting from the given bound and add up its constraints.
     //!
-    //! Returns false if there is no cycle or the sum has too large
+    //! Returns nothing if there is no cycle or the sum has too large
     //! coefficients.
-    [[nodiscard]] auto find(Clingo::Assignment const &assignment, var_t var, bool upper, Cycle &cycle) -> bool;
+    [[nodiscard]] auto find(Clingo::Assignment const &assignment, var_t var, bool upper) -> std::optional<Cycle>;
 
   private:
     //! A lower or upper bound of a variable.

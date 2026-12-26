@@ -180,30 +180,32 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     [[nodiscard]] auto check_cycle_(Solver &solver, AbstractClauseCreator &cc, var_t var, bool upper) -> bool {
         auto ass = cc.assignment();
         auto limit = solver.config().cycle_limit();
-        auto cycle = Cycle{};
-        if (limit == 0 || !solver.cycle_detector().record(var, upper, constraint_, limit) ||
-            !solver.cycle_detector().find(ass, var, upper, cycle)) {
+        if (limit == 0 || !solver.cycle_detector().record(var, upper, constraint_, limit)) {
+            return true;
+        }
+        auto cycle = solver.cycle_detector().find(ass, var, upper);
+        if (!cycle.has_value()) {
             return true;
         }
         auto explain = [&](std::vector<lit_t> &reason) -> void {
-            for (auto const *constraint : cycle.constraints) {
+            for (auto const *constraint : cycle->constraints) {
                 if (!ass.is_fixed(constraint->literal())) {
                     reason.emplace_back(-constraint->literal());
                 }
             }
         };
-        auto slack = cycle.rhs - calculate_bounds(solver, cycle.elements).first;
+        auto slack = cycle->rhs - calculate_bounds(solver, cycle->elements).first;
         if (slack < 0) {
             ++solver.statistics().cycles;
             auto &reason = solver.temp_reason();
             explain(reason);
             // Note: During initialization, clauses are added later. Propagating
             // stops tightening bounds right away.
-            return add_reason_(solver, cc, cycle.elements, slack, reason) && add_clause_(cc, reason) && cc.propagate();
+            return add_reason_(solver, cc, cycle->elements, slack, reason) && add_clause_(cc, reason) && cc.propagate();
         }
         auto found = false;
-        for (auto [co, var] : cycle.elements) {
-            auto tightened = propagate_bound_(solver, cc, cycle.elements, slack, explain, var, co);
+        for (auto [co, var] : cycle->elements) {
+            auto tightened = propagate_bound_(solver, cc, cycle->elements, slack, explain, var, co);
             if (!tightened.has_value()) {
                 return false;
             }
