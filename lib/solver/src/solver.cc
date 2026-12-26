@@ -112,6 +112,8 @@ class Solver::Level {
         undo_bounds_(solver, solver.lower_changes_, undo_lower_offset_);
         undo_bounds_(solver, solver.upper_changes_, undo_upper_offset_);
 
+        solver.directives_.undo(level_);
+
         // inform constraints that maintain a state
         for (auto &[i, cs] : solver.undo_watches_ | std::views::drop(undo_watches_offset_)) {
             cs->undo(i);
@@ -201,6 +203,7 @@ class Solver::Level {
         for (auto var : changes.undo | std::views::drop(offset)) {
             changes.bound(solver.var_state(var)).pop();
             solver.cycle_detector_.reset(var, changes.upper);
+            solver.directives_.mark_changed(var);
         }
         changes.undo.resize(offset);
         solver.clear_changed_(changes);
@@ -617,6 +620,7 @@ auto Solver::propagate_(AbstractClauseCreator &cc, lit_t lit) -> bool {
             Level::mark_todo(*this, *cs);
         }
     }
+    directives_.propagate(lit, level_().level());
     return update_domain_(cc, lit);
 }
 
@@ -748,6 +752,7 @@ auto Solver::check(AbstractClauseCreator &cc, bool check_state) -> bool {
         for (auto *changes : {&upper_changes_, &lower_changes_}) {
             for (auto var : changes->changed) {
                 lvl.update_constraints_(*this, var, !changes->upper);
+                directives_.mark_changed(var);
             }
             clear_changed_(*changes);
         }
@@ -793,6 +798,68 @@ void Solver::undo() {
     assert(!levels_.empty());
 }
 
+void Solver::set_directives(std::span<Directive const> directives, Clingo::Assignment const &assign) {
+    if (config_.heuristic() == Heuristic::Directives) {
+        directives_.init(directives, assign);
+    }
+}
+
+void Solver::prepare_decision(AbstractClauseCreator &cc, bool check_state) {
+    auto const *directive = directives_.select(var2vs_);
+    if (check_state) {
+        directives_.check(var2vs_, cc.assignment());
+    }
+    if (directive != nullptr) {
+        auto &vs = var_state(directive->var);
+        static_cast<void>(get_literal(cc, vs, directive->decision(vs).first));
+    }
+}
+
+auto Solver::closest_free_literal_(Clingo::Assignment const &assign, Directive const &directive) const -> lit_t {
+    auto const &vs = var_state(directive.var);
+    if (vs.is_assigned()) {
+        return 0;
+    }
+    auto [value, truth] = directive.decision(vs);
+    // Note: See Solver::decide why there can be literals that are not free.
+    auto find_free = [&](auto ib, auto ie, auto get_lit, auto get_val, auto inc) -> VarState::OrderLiteralOpt {
+        for (; ib != ie && vs.lower_bound() <= get_val(ib) && get_val(ib) < vs.upper_bound(); inc(ib)) {
+            if (!assign.value(get_lit(ib)).has_value()) {
+                return VarState::OrderLiteral{get_lit(ib), get_val(ib)};
+            }
+        }
+        return std::nullopt;
+    };
+    auto closest = vs.with_ge(value, find_free);
+    if (!closest.has_value() || closest->second != value) {
+        auto const &dom = vs.domain();
+        auto distance = [&](val_t val) -> val_t { return std::abs(dom.position(val) - dom.position(value)); };
+        auto smaller = vs.with_lt(value, find_free);
+        if (smaller.has_value() && (!closest.has_value() || distance(smaller->second) < distance(closest->second))) {
+            closest = smaller;
+        }
+        if (!closest.has_value()) {
+            return 0;
+        }
+    }
+    auto lit = closest->first;
+    switch (directive.target) {
+        case DirectiveTarget::None: {
+            // Note: See Solver::get_literal for the preferred sign.
+            return -std::abs(lit);
+        }
+        case DirectiveTarget::Value: {
+            // Note: The given value must not be excluded.
+            truth = closest->second > value || (truth && closest->second == value);
+            break;
+        }
+        default: {
+            break;
+        }
+    }
+    return truth ? lit : -lit;
+}
+
 auto Solver::decide(Clingo::Assignment const &assign, lit_t fallback) -> lit_t {
     // Note: Order literals whose values lie outside of the current bounds are
     // not necessarily assigned. This happens for literals introduced after the
@@ -817,6 +884,23 @@ auto Solver::decide(Clingo::Assignment const &assign, lit_t fallback) -> lit_t {
                 if (auto lit = -vs.lit_lt(vs.upper_bound()); is_free(lit)) {
                     return lit;
                 }
+            }
+            break;
+        }
+        case Heuristic::Directives: {
+            auto const *directive = directives_.select(var2vs_);
+            if (directive == nullptr) {
+                auto const &olit = litmap_at_(fallback);
+                if (olit.invalid()) {
+                    break;
+                }
+                directive = directives_.find(olit.var());
+                if (directive == nullptr) {
+                    break;
+                }
+            }
+            if (auto lit = closest_free_literal_(assign, *directive); lit != 0) {
+                return lit;
             }
             break;
         }
@@ -885,6 +969,9 @@ void Solver::update() {
     while (levels_.size() > 1) {
         undo();
     }
+
+    // The directives might change.
+    directives_ = {};
 
     // reset minimize state
     minimize_state_ = {};

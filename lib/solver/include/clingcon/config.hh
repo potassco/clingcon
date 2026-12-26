@@ -40,7 +40,11 @@
 namespace Clingcon {
 
 // NOLINTNEXTLINE
-enum class Heuristic : val_t { None, MaxChain };
+enum class Heuristic : val_t {
+    None,       //!< use clasp's heuristic
+    MaxChain,   //!< assign chains of order literals
+    Directives, //!< follow heuristic directives
+};
 
 //! Schemes to optimize objectives that are not translated.
 enum class OptScheme : uint8_t {
@@ -175,6 +179,13 @@ class Config {
         return guard_levels() || heuristic_ != Heuristic::None ||
                std::ranges::any_of(solver_configs_, [](auto const &cfg) -> auto {
                    return cfg.heuristic && cfg.heuristic != Heuristic::None;
+               });
+    }
+
+    //! Check if there is a solver that follows heuristic directives.
+    [[nodiscard]] auto has_directives() const -> bool {
+        return heuristic_ == Heuristic::Directives || std::ranges::any_of(solver_configs_, [](auto const &cfg) -> auto {
+                   return cfg.heuristic == Heuristic::Directives;
                });
     }
 

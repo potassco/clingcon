@@ -5,6 +5,7 @@ set(header-group-clingcon
     "include/clingcon/config.hh"
     "include/clingcon/constraints.hh"
     "include/clingcon/cycles.hh"
+    "include/clingcon/directives.hh"
     "include/clingcon/domain.hh"
     "include/clingcon/interval_set.hh"
     "include/clingcon/lexicographic.hh"
@@ -24,6 +25,7 @@ set(header
 set(ide_source_group "Source Files")
 set(source-group
     "src/cycles.cc"
+    "src/directives.cc"
     "src/disjoint.cc"
     "src/distinct.cc"
     "src/domain.cc"
@@ -44,6 +46,7 @@ set(test-group
     "tests/assumptions.cc"
     "tests/csp.cc"
     "tests/cycles.cc"
+    "tests/directives.cc"
     "tests/domain.cc"
     "tests/fs.cc"
     "tests/interval_set.cc"

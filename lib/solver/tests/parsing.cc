@@ -131,6 +131,18 @@ class TestBuilder : public Clingcon::AbstractConstraintBuilder {
         return true;
     }
 
+    void add_directive(Directive directive) override {
+        oss_ << "#heuristic " << directive.name << "@" << directive.level;
+        for (auto const &key : directive.keys) {
+            oss_ << "," << static_cast<int>(key.type) << ":" << key.value;
+        }
+        oss_ << " " << static_cast<int>(directive.target) << ":" << directive.value;
+        for (auto const &lit : directive.condition) {
+            oss_ << " if " << lit;
+        }
+        oss_ << ".";
+    }
+
     void add_minimize(val_t co, var_t var, int priority) override { minimize_.emplace_back(co, var, priority); }
 
     auto add_distinct(lit_t lit, std::vector<std::pair<CoVarVec, val_t>> const &elems) -> bool override {
@@ -409,6 +421,19 @@ TEST_CASE_METHOD(Fixture, "parsing optimize") {
     // levels
     REQUIRE(parse("&minimize { x@2; 2*y-z@1+0; z@0; z@ -1 }.") ==
             "#minimize { 1*x@2 + 2*y@1 + -1*z@1 + 1*z + 1*z@-1 }.");
+    REQUIRE(parse("&heuristic { x@2, size, -max, -3; y }.") ==
+            "#heuristic x@2,1:1,3:-1,0:-3 0:0 if 2.#heuristic y@0 0:0 if 2.");
+    REQUIRE(parse("&heuristic { x, min } = min.") == "#heuristic x@0,2:1 1:0 if 2.");
+    REQUIRE(parse("&heuristic { x } = max.") == "#heuristic x@0 2:0 if 2.");
+    REQUIRE(parse("&heuristic { x } <= mid.") == "#heuristic x@0 3:0 if 2.");
+    REQUIRE(parse("&heuristic { x } >= mid.") == "#heuristic x@0 4:0 if 2.");
+    REQUIRE(parse("&heuristic { x } = 1+ -8.") == "#heuristic x@0 5:-7 if 2.");
+    REQUIRE(parse("{a; b}. &heuristic { x : a } = min :- b.") == "#heuristic x@0 1:0 if 2 if 2.");
+    for (auto const *str : {"&heuristic { 1 }.", "&heuristic { x, foo }.", "&heuristic { x, mid }.",
+                            "&heuristic { x, size/2 }.", "&heuristic { x@a }.", "&heuristic { x } <= min.",
+                            "&heuristic { x } = mid.", "&heuristic { x } = -min.", "&heuristic { x } <= 3."}) {
+        REQUIRE_THROWS(parse(str));
+    }
     REQUIRE(parse("&maximize { x@2 }.") == "#minimize { -1*x@2 }.");
     REQUIRE_THROWS(parse("&minimize { x@y }."));
     REQUIRE_THROWS(parse("&minimize { x@1@2 }."));

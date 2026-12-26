@@ -383,9 +383,10 @@ class ConfigHeuristic {
     static auto desc() {
         return format("Make the decision heuristic aware of order literals [", map_.to_string(Heuristic::None),
                       "]\n"
-                      "      <arg>: {none,max-chain}[,<i>]\n"
-                      "        none     : use clasp's heuristic\n"
-                      "        max-chain: assign chains of literals\n"
+                      "      <arg>: {none,max-chain,directives}[,<i>]\n"
+                      "        none      : use clasp's heuristic\n"
+                      "        max-chain : assign chains of literals\n"
+                      "        directives: follow &heuristic directives\n"
                       "      <i>  : Only enable for thread <i>");
     }
 
@@ -394,6 +395,7 @@ class ConfigHeuristic {
         {"none", Heuristic::None},
         {"no", Heuristic::None},
         {"max-chain", Heuristic::MaxChain},
+        {"directives", Heuristic::Directives},
     });
 
     Config *cfg_;

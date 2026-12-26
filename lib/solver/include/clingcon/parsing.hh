@@ -25,6 +25,7 @@
 #ifndef CLINGCON_PARSING_H
 #define CLINGCON_PARSING_H
 
+#include <clingcon/directives.hh>
 #include <clingcon/interval_set.hh>
 #include <clingcon/types.hh>
 
@@ -82,6 +83,7 @@ constexpr char const *THEORY = R"(
     &__nsum_b/0 : sum_term, {<=,=,!=,<,>,>=}, sum_term, any;
     &minimize/0 : at_term, directive;
     &maximize/0 : at_term, directive;
+    &heuristic/0 : at_term, {=,<=,>=}, at_term, head;
     &show/0 : sum_term, directive;
     &distinct/0 : sum_term, head;
     &disjoint/0 : at_term, head;
@@ -128,6 +130,8 @@ class AbstractConstraintBuilder {
                                              val_t rhs, bool strict) -> bool = 0;
     //! Extend the level of the minimize constraint with the given priority.
     virtual void add_minimize(val_t co, var_t var, int priority) = 0;
+    //! Add a directive to select variables and values to decide on.
+    virtual void add_directive(Directive directive) = 0;
     //! Add a distinct constraint.
     [[nodiscard]] virtual auto add_distinct(lit_t lit, std::vector<std::pair<CoVarVec, val_t>> const &elems)
         -> bool = 0;

@@ -16,6 +16,7 @@
 - add option `--opt-scheme` to optimize the priorities of an objective one after the other and to bisect costs
 - add option `--opt-limit` to configure when to give up on targets when bisecting costs
 - report how many targets are reached, refuted, and given up for each priority when bisecting costs in the statistics (`Targets`)
+- add `&heuristic` directives to select variables and values to decide on (option `--order-heuristic=directives`)
 - divide sum constraints by the greatest common divisor of their coefficients and round the bound
 - support domains with gaps without introducing literals or clauses for the values in between, as in `&dom { 0; 457 } = x`
 - restrict domains using equalities, as in `&sum { x } = 457*b` (`--propagate-domains`)

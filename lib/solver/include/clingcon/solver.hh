@@ -28,6 +28,7 @@
 #include <clingcon/clause_creator.hh>
 #include <clingcon/config.hh>
 #include <clingcon/cycles.hh>
+#include <clingcon/directives.hh>
 #include <clingcon/domain.hh>
 #include <clingcon/interval_set.hh>
 #include <clingcon/objective.hh>
@@ -37,6 +38,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -774,6 +776,20 @@ class Solver {
     //! that where not propagated on the current decision level.
     void undo();
 
+    //! Set the directives to follow when making decisions.
+    //!
+    //! This does nothing if the solver is not configured to follow them. It has
+    //! to be called on the top level before solving. The directives must be
+    //! sorted and have to outlive the solver.
+    void set_directives(std::span<Directive const> directives, Clingo::Assignment const &assign);
+
+    //! Add the order literal for the next decision if it is determined by a
+    //! directive.
+    //!
+    //! This is necessary because Solver::decide cannot add literals.
+    void prepare_decision(AbstractClauseCreator &cc, bool check_state);
+
+    //! Select the next literal to make true.
     [[nodiscard]] auto decide(Clingo::Assignment const &assign, lit_t fallback) -> lit_t;
     //! @}
 
@@ -843,6 +859,13 @@ class Solver {
     //! Remove all constraint states satisfying the given predicate.
     template <class F> void remove_constraints_(F const &in_removed);
 
+    //! Get the free order literal that is closest to the one the given directive
+    //! suggests.
+    //!
+    //! Returns 0 if there is no such literal.
+    [[nodiscard]] auto closest_free_literal_(Clingo::Assignment const &assign, Directive const &directive) const
+        -> lit_t;
+
     //! Helper to access the litmap_ always returning a (possibly invalid) entry.
     auto litmap_at_(lit_t lit) -> LitmapEntry &;
     //! Helper to add an element to the litmap_ making sure to resize the container.
@@ -898,6 +921,8 @@ class Solver {
     uint32_t trail_offset_{0};
     //! Detector for cycles of sum constraints.
     CycleDetector cycle_detector_;
+    //! State of the directives to follow.
+    DirectiveState directives_;
     //! State of the minimize constraint.
     MinimizeState minimize_state_;
     //! The minimize constraint might not have been fully propagated below this

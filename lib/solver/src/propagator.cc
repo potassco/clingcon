@@ -134,6 +134,8 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
         return true;
     }
 
+    void add_directive(Directive directive) override { propagator_.add_directive(std::move(directive)); }
+
     void add_minimize(val_t co, var_t var, int priority) override { minimize_elems_[priority].emplace_back(co, var); }
 
     //! Add a distinct constraint.
@@ -535,6 +537,14 @@ void Propagator::show_signature(std::string_view name, size_t arity) {
     show_signature_.emplace(name, arity);
 }
 
+void Propagator::add_directive(Directive directive) {
+    if (config_.has_directives()) {
+        directives_.add(std::move(directive));
+    } else {
+        ignored_directives_ = true;
+    }
+}
+
 auto Propagator::add_dom(AbstractClauseCreator &cc, lit_t lit, var_t var, IntervalSet<val_t> const &domain) -> bool {
     return master_().add_dom(cc, lit, var, domain);
 }
@@ -688,9 +698,14 @@ void Propagator::do_init(Clingo::Assignment assignment, Clingo::PropagateInit in
     }
 
     // add constraints
+    ignored_directives_ = false;
     ConstraintBuilder builder{*this, cc, std::move(minimize)};
     if (!parse(lib_, builder, init.base().theory()) || !builder.finish()) {
         return;
+    }
+    if (ignored_directives_) {
+        init.logger().log(Clingo::MessageCode::info, "&heuristic directives are ignored: "
+                                                     "use --order-heuristic=directives to follow them");
     }
 
     // get the master solver and make sure it stays valid
@@ -724,6 +739,13 @@ void Propagator::do_init(Clingo::Assignment assignment, Clingo::PropagateInit in
     for (auto &constraint : constraints_) {
         cc.add_watch(constraint->literal());
     }
+    directives_.prepare([this](Clingo::Symbol const &sym) -> std::optional<var_t> { return get_index(sym); },
+                        cc.assignment());
+    for (auto const &directive : directives_.elements()) {
+        for (auto lit : directive.condition) {
+            cc.add_watch(lit);
+        }
+    }
     if (!cc.commit()) {
         return;
     }
@@ -751,6 +773,7 @@ void Propagator::do_init(Clingo::Assignment assignment, Clingo::PropagateInit in
     auto max_var = static_cast<var_t>(cc.assignment().size());
     for (auto &solver : solvers_) {
         solver.mark_variables(max_var);
+        solver.set_directives(directives_.elements(), cc.assignment());
     }
 }
 
@@ -852,6 +875,8 @@ void Propagator::do_check(Clingo::Assignment ass, Clingo::PropagateControl contr
     if (!solver.check(cc, config_.check_state)) {
         return;
     }
+
+    solver.prepare_decision(cc, config_.check_state);
 
     // Note: Makes sure that all variables are assigned in the end. But even if
     // the assignment is total, we do not have to introduce fresh variables if

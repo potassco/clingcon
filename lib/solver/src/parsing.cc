@@ -1123,6 +1123,18 @@ template <class TermVec, bool is_sum = true>
     return normalize_constraint(builder, literal, elements, op, rhs, strict);
 }
 
+// Splits a term of form `term@level` where the default level is zero.
+[[nodiscard]] auto parse_level(Clingo::Library const &lib, Clingo::TheoryTerm const &term, char const *message)
+    -> std::pair<Clingo::TheoryTerm, int> {
+    if (!match(term, "@", 2)) {
+        return {term, 0};
+    }
+    auto args = term.arguments();
+    auto level = evaluate(lib, args.back());
+    check_syntax(level.type() == Clingo::SymbolType::number, message);
+    return {args.front(), level.number()};
+}
+
 // Parses minimize and maximize directives.
 //
 // Elements can have the form `term@priority`. The default priority is zero.
@@ -1132,16 +1144,8 @@ template <class TermVec, bool is_sum = true>
     for (auto const &element : atom.elements()) {
         auto tuple = element.tuple();
         check_syntax(!tuple.empty(), "Invalid Syntax: invalid objective");
-        auto term = tuple.front();
-        auto priority = 0;
-        if (match(term, "@", 2)) {
-            auto args = term.arguments();
-            auto value = evaluate(lib, args.back());
-            check_syntax(value.type() == Clingo::SymbolType::number,
-                         "Invalid Syntax: priorities in objectives must be integers");
-            priority = value.number();
-            term = args.front();
-        }
+        auto [term, priority] =
+            parse_level(lib, tuple.front(), "Invalid Syntax: priorities in objectives must be integers");
         elems.clear();
         if (!parse_conditional_elem(lib, builder, element, term, elems)) {
             return false;
@@ -1151,6 +1155,96 @@ template <class TermVec, bool is_sum = true>
         }
     }
     return true;
+}
+
+// Parses a key to order variables in a heuristic directive.
+[[nodiscard]] auto parse_directive_key(Clingo::Library const &lib, Clingo::TheoryTerm const &term) -> DirectiveKey {
+    auto sym = evaluate(lib, term);
+    if (sym.type() == Clingo::SymbolType::number) {
+        return {DirectiveKey::Type::Number, sym.number()};
+    }
+    if (sym.type() == Clingo::SymbolType::function && sym.arguments().empty()) {
+        auto factor = sym.is_positive() ? 1 : -1;
+        if (sym.name() == "size") {
+            return {DirectiveKey::Type::Size, factor};
+        }
+        if (sym.name() == "min") {
+            return {DirectiveKey::Type::Min, factor};
+        }
+        if (sym.name() == "max") {
+            return {DirectiveKey::Type::Max, factor};
+        }
+    }
+    return throw_syntax_error<DirectiveKey>(
+        "Invalid Syntax: keys in heuristic directives must be integers, size, min, or max");
+}
+
+// Parses the values to try first in a heuristic directive.
+[[nodiscard]] auto parse_directive_target(Clingo::Library const &lib, Clingo::TheoryAtom const &atom)
+    -> std::pair<DirectiveTarget, val_t> {
+    auto guard = atom.guard();
+    if (!guard.has_value()) {
+        return {DirectiveTarget::None, 0};
+    }
+    auto op = std::string_view{guard->first};
+    auto sym = evaluate(lib, guard->second);
+    if (op == "=" && sym.type() == Clingo::SymbolType::number) {
+        return {DirectiveTarget::Value, check_valid_value(sym.number())};
+    }
+    if (sym.type() == Clingo::SymbolType::function && sym.arguments().empty() && sym.is_positive()) {
+        if (op == "=" && sym.name() == "min") {
+            return {DirectiveTarget::Min, 0};
+        }
+        if (op == "=" && sym.name() == "max") {
+            return {DirectiveTarget::Max, 0};
+        }
+        if (op == "<=" && sym.name() == "mid") {
+            return {DirectiveTarget::LowerHalf, 0};
+        }
+        if (op == ">=" && sym.name() == "mid") {
+            return {DirectiveTarget::UpperHalf, 0};
+        }
+    }
+    return throw_syntax_error<std::pair<DirectiveTarget, val_t>>(
+        "Invalid Syntax: guards of heuristic directives must be = min, = max, = <integer>, <= mid, or >= mid");
+}
+
+// Parses heuristic directives.
+//
+// Elements have the form `variable@level, key, ..., key : condition`. The
+// default level is zero. Since the elements are not rewritten, equal ones are
+// just considered once.
+void parse_heuristic(Clingo::Library const &lib, AbstractConstraintBuilder &builder, Clingo::TheoryAtom const &atom) {
+    auto [target, value] = parse_directive_target(lib, atom);
+    for (auto const &element : atom.elements()) {
+        auto tuple = element.tuple();
+        check_syntax(!tuple.empty(), "Invalid Syntax: invalid heuristic directive");
+        auto [term, level] = parse_level(lib, tuple.front(), "Invalid Syntax: levels must be integers");
+        auto name = evaluate(lib, term);
+        check_syntax(name.type() != Clingo::SymbolType::number,
+                     "Invalid Syntax: heuristic directives must refer to variables");
+        std::vector<DirectiveKey> keys;
+        for (auto const &key : tuple | std::views::drop(1)) {
+            keys.emplace_back(parse_directive_key(lib, key));
+        }
+        std::vector<lit_t> condition;
+        auto possible = true;
+        for (auto lit : {builder.solver_literal(atom.literal()), builder.solver_literal(element.condition_id())}) {
+            auto truth = builder.value(lit);
+            possible = possible && truth != false;
+            if (!truth.has_value()) {
+                condition.emplace_back(lit);
+            }
+        }
+        if (possible) {
+            builder.add_directive({.level = level,
+                                   .name = name,
+                                   .keys = std::move(keys),
+                                   .target = target,
+                                   .value = value,
+                                   .condition = std::move(condition)});
+        }
+    }
 }
 
 void parse_show_elem(Clingo::Library const &lib, AbstractConstraintBuilder &builder, Clingo::TheoryTerm const &term) {
@@ -1354,6 +1448,8 @@ auto parse(Clingo::Library const &lib, AbstractConstraintBuilder &builder, Cling
             if (!parse_disjoint(lib, builder, atom)) {
                 return false;
             }
+        } else if (match(atom.name(), "heuristic", 0)) {
+            parse_heuristic(lib, builder, atom);
         } else if (match(atom.name(), "show", 0)) {
             parse_show(lib, builder, atom);
         } else if (match(atom.name(), "dom", 0)) {

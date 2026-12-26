@@ -103,6 +103,11 @@ class Propagator final : public Clingo::Heuristic {
     //! following constraints first.
     void set_preferences(PreferenceVec preferences);
 
+    //! Add a directive to select variables and values to decide on.
+    //!
+    //! Directives are ignored if no solver is configured to follow them.
+    void add_directive(Directive directive);
+
     //! Add a domain for the given variable.
     [[nodiscard]] auto add_dom(AbstractClauseCreator &cc, lit_t lit, var_t var, IntervalSet<val_t> const &domain)
         -> bool;
@@ -254,8 +259,10 @@ class Propagator final : public Clingo::Heuristic {
     AuxMap aux_map_;                        //!< map from (var, cond) pairs to aux vars
     MinimizeConstraint *minimize_{nullptr}; //!< minimize constraint
     SharedBound minimize_bound_;            //!< bound of the minimize constraint
+    Directives directives_;                 //!< directives to select variables and values to decide on
     std::vector<lit_t> guard_literals_;     //!< literals for guards that are reused in later solve steps
     std::optional<Clingo::Logger> logger_;  //!< logger to warn once per step about mixed objectives
+    bool ignored_directives_{false};        //!< whether there are directives that no solver follows
     bool show_{false};                      //!< whether there is a show statement
 };
 

@@ -53,6 +53,52 @@ The theory is prepared and receives models and statistics automatically. The
 incremental mode (`#include <incmode>.`) is supported, too. The `pyclingcon`
 command of the Python package works like `clingcon` and always supports scripts.
 
+## Heuristic directives
+
+With option `--order-heuristic=directives`, clingcon follows directives that
+suggest which variables to decide on and which values to try first. They only
+affect the search and never the solutions:
+
+    &heuristic { start(T) : task(T) } = min.
+
+This directive leaves the selection of variables to the solver but tries small
+values first. This is a good way to start. The following guards are available:
+
+| Guard              | Values to try first                                     |
+| ------------------ | ------------------------------------------------------- |
+| `= min`, `= max`   | the smallest or largest value                           |
+| `<= mid`, `>= mid` | the lower or upper half of the domain                   |
+| `= n`              | the values closest to integer `n`                       |
+| none               | just select the variable and split its domain in half   |
+
+Variables can be followed by keys to determine the order in which to decide on
+them:
+
+    &heuristic { start(T), min, -D : dur(T,D) } = min.
+
+This directive first selects the task that can start earliest and prefers longer
+ones in case of a tie. Keys are compared from left to right preferring small
+values. They are either integers, `size` (the number of remaining values), or
+`min` and `max` (the smallest and largest remaining value). A minus reverses the
+order. Remaining ties are broken by comparing the names of variables. Decisions
+on variables with keys are made before all other ones. This can lead to good
+solutions quickly but can also slow down the search considerably.
+
+A level can be assigned to variables, as in `start(T)@2, min`. Higher levels are
+considered first and the default level is zero. All variables with keys on the
+same level must have the same kinds of keys. Among directives without keys for
+the same variable, the one with the highest level is used.
+
+Directives can have conditions and rule bodies. They are followed as long as both
+are true. For example, the search can start from a known solution:
+
+    &heuristic { start(T)@1, 0 } = S :- known(T,S).
+
+The guards are only followed exactly for variables with keys. For other ones,
+values can only be selected as far as the solver already distinguishes them.
+Furthermore, directives for variables that do not occur in constraints are
+ignored without a warning.
+
 ## Development
 
 The Makefile is meant for development. It is also possible to create a compile
