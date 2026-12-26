@@ -102,14 +102,13 @@ template <typename... Args> [[nodiscard]] auto format(Args &&...args) -> std::st
 }
 
 template <class T> [[nodiscard]] auto strtonum(std::string_view str) -> T {
-    std::istringstream iss{std::string{str.begin(), str.end()}};
+    std::istringstream iss{std::string{str}};
     iss.imbue(std::locale::classic());
-    iss.exceptions(std::iostream::failbit);
     iss.unsetf(std::ios_base::skipws);
-    T val;
-    iss >> val;
-    if (!iss.eof()) {
-        throw std::runtime_error("number expected");
+    T val{};
+    // Note: Streams convert negative numbers to large unsigned ones.
+    if ((std::is_unsigned_v<T> && str.starts_with('-')) || !(iss >> val) || !iss.eof()) {
+        throw std::invalid_argument("number expected");
     }
     return val;
 }
@@ -179,7 +178,7 @@ class ConfigClause {
     void set(std::string_view value) {
         auto comma = value.find(',');
         if (comma != std::string_view::npos) {
-            cfg_->set_clause_limit_total(parse_num<val_t>(value.substr(comma + 1)));
+            cfg_->set_clause_limit_total(parse_num<uint64_t>(value.substr(comma + 1)));
         }
         cfg_->set_clause_limit(parse_num<uint32_t>(value.substr(0, comma)));
     }

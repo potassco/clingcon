@@ -25,6 +25,7 @@
 - translate small objectives by default (`--translate-opt=10000`); their costs are printed as `Optimization` instead of `Cost`
 - warn about mixing `#minimize` with `&minimize` constraints that are not translated
 - warn about `--enum-mode=record`, which can miss solutions and optima
+- reject negative numbers for options that require non-negative ones
 - improve translation of `&disjoint` constraints with two elements
 - fix number of constraints in statistics when solving multiple times with an objective
 - fix quadratic setup time for programs with many constraints that are facts

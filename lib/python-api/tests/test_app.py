@@ -55,6 +55,24 @@ def test_unsat():
     assert json.loads(res.stdout)["Result"] == "UNSATISFIABLE"
 
 
+def test_invalid_numbers():
+    """
+    Test options with invalid numbers.
+    """
+    for option, value in (
+        ("--detect-cycles", "-1"),
+        ("--detect-cycles", "x"),
+        ("--detect-cycles", "99999999999"),
+        ("--opt-limit", "-1"),
+        ("--opt-limit", "1,,2"),
+        ("--translate-clauses", "10,-1"),
+        ("--opt-scheme", "bisect,x"),
+    ):
+        res = run_app(f"{option}={value}")
+        assert res.returncode not in (0, 10, 30), (option, value)
+        assert "invalid value" in res.stdout + res.stderr, (option, value)
+
+
 INCMODE = """\
 #include <incmode>.
 &sum { x(0) } = 0.
