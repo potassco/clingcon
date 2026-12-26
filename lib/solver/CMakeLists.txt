@@ -54,6 +54,7 @@ set(test-group
     "tests/preferences.cc"
     "tests/solve.hh"
     "tests/solver.cc"
+    "tests/split.cc"
     "tests/types.cc")
 source_group("${ide_test_group}" FILES ${test-group})
 set(test

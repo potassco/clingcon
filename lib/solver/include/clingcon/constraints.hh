@@ -129,6 +129,17 @@ class SumConstraint final : public CoVarConstraint<SumConstraint> {
     val_t rhs_;
 };
 
+//! Divide the coefficients of the elements by their greatest common divisor and
+//! return it.
+auto divide_by_gcd(CoVarVec &elems) -> val_t;
+
+//! Add a variable that is equal to the given sum.
+//!
+//! The given values have to include all values the sum can take, which have to
+//! be representable.
+[[nodiscard]] auto add_sum_variable(Config const &config, Solver &solver, std::span<co_var_t const> elems, val_t fixed,
+                                    IntervalSet<sum_t> const &values, ConstraintVec &added) -> var_t;
+
 //! Class to capture nonlinear constraints of form `ab*v_a*v_b + c*v_c <= rhs`
 class NonlinearConstraint final : public AbstractConstraint {
   public:

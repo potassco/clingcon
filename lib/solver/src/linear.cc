@@ -27,8 +27,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <functional>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 
@@ -371,7 +373,7 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
 
     //! Translate a constraint to clauses or weight constraints.
     [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc,
-                                 [[maybe_unused]] ConstraintVec &added) -> Translation override {
+                                 [[maybe_unused]] Additions &added) -> Translation override {
         auto ass = cc.assignment();
 
         sum_t rhs = constraint_.rhs();
@@ -386,13 +388,25 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
         // Note: otherwise propagation is broken
         assert(lower >= 0);
 
+        auto fits_clauses = [&]() -> bool {
+            return cc.statistics().translate_clauses < config.clause_limit_total() &&
+                   clause_estimate_(solver, lower, upper, config.clause_limit());
+        };
+
+        // Note: Splitting is most effective if all constraints over the same
+        // variables are split. Hence, it takes precedence over weight
+        // constraints.
+        if (is_long_(config, constraint_.size()) && !fits_clauses() && split_(config, solver, added)) {
+            return Translation::remove;
+        }
+
         // translation to weight constraints
         if (literal_variable_ratio_(solver, lower) <= config.weight_constraint_ratio() && weights_fit_(solver, lower)) {
             return weight_translate_(solver, cc, lower) ? Translation::remove : Translation::conflict;
         }
-        bool translate = cc.statistics().translate_clauses < config.clause_limit_total() &&
-                         clause_estimate_(solver, lower, upper, config.clause_limit());
-        if (translate) {
+
+        // translation to clauses
+        if (fits_clauses()) {
             if (!clause_translate_(solver, cc, lower, upper, config.literals_only)) {
                 return Translation::conflict;
             }
@@ -403,6 +417,95 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
     }
 
   private:
+    //! Check if constraints with the given number of variables should be split.
+    static auto is_long_(Config const &config, size_t size) -> bool {
+        // Note: Splitting has to result in shorter constraints.
+        constexpr uint32_t min_limit = 3;
+        return config.split_limit() > 0 && size > std::max(config.split_limit(), min_limit);
+    }
+
+    //! Split long constraints introducing variables for partial sums.
+    //!
+    //! A sum over n variables is split into about sqrt(n) partial sums. The
+    //! variables are determined by the partial sums. Hence, the solutions stay
+    //! the same. Both the resulting constraint and the ones for the partial sums
+    //! are translated afterward and can be split again.
+    //!
+    //! Partial sums are normalized so that they can be shared. In particular,
+    //! constraints and their negations use the same variables.
+    //!
+    //! The function returns false if the constraint is short enough or there are
+    //! partial sums that are not representable.
+    auto split_(Config const &config, Solver &solver, Additions &added) const -> bool {
+        CoVarVec elems;
+        sum_t rhs = constraint_.rhs();
+        for (auto [co, var] : constraint_) {
+            if (auto const &vs = solver.var_state(var); vs.is_assigned()) {
+                rhs -= static_cast<sum_t>(co) * vs.lower_bound();
+            } else {
+                elems.emplace_back(co, var);
+            }
+        }
+        if (!is_long_(config, elems.size()) || rhs < MIN_VAL || rhs > MAX_VAL) {
+            return false;
+        }
+
+        // Note: This way, constraints over the same variables are split alike.
+        std::ranges::sort(elems, {}, &co_var_t::second);
+
+        auto size = static_cast<size_t>(std::ceil(std::sqrt(elems.size())));
+        auto num_parts = (elems.size() + size - 1) / size;
+        std::vector<std::pair<val_t, CoVarVec>> parts;
+        for (size_t i = 0; i != num_parts; ++i) {
+            auto offset = [&](size_t i) -> auto {
+                return elems.begin() + static_cast<ptrdiff_t>(i * elems.size() / num_parts);
+            };
+            auto &[co, part] = parts.emplace_back(0, CoVarVec{offset(i), offset(i + 1)});
+            co = divide_by_gcd(part);
+            if (part.front().first < 0) {
+                co = -co;
+                for (auto &co_var : part) {
+                    co_var.first = -co_var.first;
+                }
+            }
+            auto [lower, upper] = calculate_bounds(solver, part);
+            if (lower < MIN_VAL || upper > MAX_VAL) {
+                return false;
+            }
+        }
+
+        CoVarVec sums;
+        for (auto const &[co, part] : parts) {
+            auto [it, inserted] = added.sums.try_emplace(part, INVALID_VAR);
+            if (inserted) {
+                it->second =
+                    add_sum_variable(config, solver, part, 0, values_(config, solver, part), added.constraints);
+            }
+            sums.emplace_back(co, it->second);
+        }
+        added.constraints.emplace_back(
+            SumConstraint::create(constraint_.literal(), static_cast<val_t>(rhs), sums, config.sort_constraints));
+        return true;
+    }
+
+    //! Get the values of the given partial sum.
+    //!
+    //! If there are too many gaps, just the bounds are considered.
+    static auto values_(Config const &config, Solver &solver, CoVarVec const &elems) -> IntervalSet<sum_t> {
+        IntervalSet<sum_t> values;
+        values.add(0, 1);
+        uint64_t budget = config.domain_limit();
+        auto exact = std::ranges::all_of(elems, [&](auto const &co_var) -> bool {
+            return add_term(values, {co_var.first, solver.var_state(co_var.second).values()}, budget);
+        });
+        if (!exact) {
+            auto [lower, upper] = calculate_bounds(solver, elems);
+            values = {};
+            values.add(lower, upper + 1);
+        }
+        return values;
+    }
+
     //! Call the given function with the views, coefficients, and value ranges
     //! relevant for the translation to a weight constraint.
     //!
@@ -670,7 +773,7 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
     //!
     //! Either all levels are translated or none.
     [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc,
-                                 [[maybe_unused]] ConstraintVec &added) -> Translation override {
+                                 [[maybe_unused]] Additions &added) -> Translation override {
 
         // Note: Clasp optimizes all levels at once.
         if (config.guard_levels() && !solver.translate_minimize()) {
@@ -759,6 +862,41 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
 };
 
 } // namespace
+
+auto divide_by_gcd(CoVarVec &elems) -> val_t {
+    val_t divisor = 0;
+    for (auto const &[co, var] : elems) {
+        divisor = std::gcd(divisor, co);
+    }
+    if (divisor <= 1) {
+        return 1;
+    }
+    for (auto &[co, var] : elems) {
+        co /= divisor;
+    }
+    return divisor;
+}
+
+auto add_sum_variable(Config const &config, Solver &solver, std::span<co_var_t const> elems, val_t fixed,
+                      IntervalSet<sum_t> const &values, ConstraintVec &added) -> var_t {
+    assert(!values.empty() && MIN_VAL <= values.begin()->first && values.rbegin()->second - 1 <= MAX_VAL);
+    IntervalSet<val_t> domain;
+    for (auto [begin, end] : values) {
+        domain.add(static_cast<val_t>(begin), static_cast<val_t>(end));
+    }
+    auto var = solver.add_variable(domain.begin()->first, domain.rbegin()->second - 1);
+    solver.var_state(var).set_domain(Domain{domain});
+
+    CoVarVec sum_elems;
+    sum_elems.emplace_back(-1, var);
+    sum_elems.insert(sum_elems.end(), elems.begin(), elems.end());
+    added.emplace_back(SumConstraint::create(TRUE_LIT, -fixed, sum_elems, config.sort_constraints));
+    for (auto &co_var : sum_elems) {
+        co_var.first = -co_var.first;
+    }
+    added.emplace_back(SumConstraint::create(TRUE_LIT, fixed, sum_elems, config.sort_constraints));
+    return var;
+}
 
 auto SumConstraint::create_state() -> UniqueConstraintState {
     return UniqueConstraintState{new SumConstraintState{*this}};

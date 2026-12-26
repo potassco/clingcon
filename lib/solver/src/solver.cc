@@ -488,13 +488,15 @@ template <class F> void Solver::remove_constraints_(F const &in_removed) {
 auto Solver::translate(InitClauseCreator &cc, Statistics &stats, Config const &conf, ConstraintVec &constraints)
     -> bool {
     size_t jdx = 0, kdx = constraints.size(); // NOLINT
+    auto num_variables = var2vs_.size();
+    auto added = Additions{constraints};
     for (size_t idx = jdx; idx < constraints.size(); ++idx) {
         auto &cs = add_constraint(*constraints[idx]);
         if (idx >= kdx) {
             ++stats.num_constraints;
             ++stats.translate_added;
         }
-        auto ret = cs.translate(conf, *this, cc, constraints);
+        auto ret = cs.translate(conf, *this, cc, added);
         if (ret == Translation::conflict) {
             return false;
         }
@@ -508,6 +510,9 @@ auto Solver::translate(InitClauseCreator &cc, Statistics &stats, Config const &c
             ++jdx;
         }
     }
+
+    stats.num_variables += var2vs_.size() - num_variables;
+    stats.translate_variables += var2vs_.size() - num_variables;
 
     // Note: Constraints are removed by traversing the whole lookup table to
     // avoid potentially quadratic overhead if a large number of constraints

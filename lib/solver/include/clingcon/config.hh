@@ -86,6 +86,7 @@ constexpr uint32_t DEFAULT_DISTINCT_LIMIT{1000};
 constexpr uint32_t DEFAULT_TRANSLATE_MINIMIZE{10000};
 constexpr uint32_t DEFAULT_CYCLE_LIMIT{8};
 constexpr uint32_t DEFAULT_DOMAIN_LIMIT{1000};
+constexpr uint32_t DEFAULT_SPLIT_LIMIT{0};
 constexpr OptScheme DEFAULT_OPT_SCHEME{OptScheme::Joint};
 constexpr double DEFAULT_TARGET_FACTOR{2};
 constexpr TargetLimit DEFAULT_TARGET_LIMIT{};
@@ -142,6 +143,7 @@ class Config {
     CLINGCON_CONFIG(uint32_t, translate_minimize, DEFAULT_TRANSLATE_MINIMIZE)
     CLINGCON_CONFIG(uint32_t, cycle_limit, DEFAULT_CYCLE_LIMIT)
     CLINGCON_CONFIG(uint32_t, domain_limit, DEFAULT_DOMAIN_LIMIT)
+    CLINGCON_CONFIG(uint32_t, split_limit, DEFAULT_SPLIT_LIMIT)
     CLINGCON_CONFIG(val_t, min_int, DEFAULT_MIN_INT)
     CLINGCON_CONFIG(val_t, max_int, DEFAULT_MAX_INT)
 

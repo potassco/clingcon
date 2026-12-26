@@ -122,6 +122,7 @@ struct Statistics {
         num_literals = 0;
         translate_removed = 0;
         translate_added = 0;
+        translate_variables = 0;
         translate_clauses = 0;
         translate_wcs = 0;
         translate_literals = 0;
@@ -143,6 +144,7 @@ struct Statistics {
         num_literals += stat.num_literals;
         translate_removed += stat.translate_removed;
         translate_added += stat.translate_added;
+        translate_variables += stat.translate_variables;
         translate_clauses += stat.translate_clauses;
         translate_wcs += stat.translate_wcs;
         translate_literals += stat.translate_literals;
@@ -185,6 +187,7 @@ struct Statistics {
     uint64_t num_literals = 0;
     uint64_t translate_removed = 0;
     uint64_t translate_added = 0;
+    uint64_t translate_variables = 0;
     uint64_t translate_clauses = 0;
     uint64_t translate_wcs = 0;
     uint64_t translate_literals = 0;

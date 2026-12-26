@@ -67,7 +67,7 @@ class DistinctConstraintState final : public AbstractConstraintState {
     }
 
     //! Translate small enough distinct constraints to weight constraints.
-    [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc, ConstraintVec &added)
+    [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc, Additions &added)
         -> Translation override {
         // Note: The bounds of the elements might still stem from the previous
         // solve call because they are recalculated lazily.
@@ -286,7 +286,7 @@ class DistinctConstraintState final : public AbstractConstraintState {
 
     //! Introduce a variable and make it equal to the term.
     [[nodiscard]] auto var_(Config const &config, Solver &solver, uint32_t idx, IntervalSet<sum_t> const &domain,
-                            ConstraintVec &added) -> DiffElement {
+                            Additions &added) -> DiffElement {
         auto const &elements = constraint_[idx];
 
         assert(!elements.empty());
@@ -295,21 +295,8 @@ class DistinctConstraintState final : public AbstractConstraintState {
             return {elements.fixed(), co, var};
         }
 
-        IntervalSet<val_t> values;
-        for (auto [begin, end] : domain) {
-            values.add(static_cast<val_t>(begin), static_cast<val_t>(end));
-        }
-        auto var = solver.add_variable(values.begin()->first, values.rbegin()->second - 1);
-        solver.var_state(var).set_domain(Domain{values});
-        CoVarVec sum_elems;
-        sum_elems.emplace_back(-1, var);
-        sum_elems.insert(sum_elems.end(), elements.begin(), elements.end());
-        added.emplace_back(SumConstraint::create(TRUE_LIT, -elements.fixed(), sum_elems, config.sort_constraints));
-        for (auto &co_var : sum_elems) {
-            co_var.first = -co_var.first;
-        }
-        added.emplace_back(SumConstraint::create(TRUE_LIT, elements.fixed(), sum_elems, config.sort_constraints));
-
+        auto var = add_sum_variable(config, solver, {elements.begin(), elements.end()}, elements.fixed(), domain,
+                                    added.constraints);
         return {0, 1, var};
     }
 

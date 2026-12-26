@@ -486,6 +486,8 @@ TEST_CASE_METHOD(Fixture, "configuration values", "[clingo]") {
     check("clingcon.order_heuristic", "no", "none");
     check("clingcon.propagate_domains", "0", "0");
     check("clingcon.propagate_domains", "50", "50");
+    check("clingcon.split_sums", "0", "0");
+    check("clingcon.split_sums", "30", "30");
     check("clingcon.detect_cycles", "0", "0");
     check("clingcon.detect_cycles", "5", "5");
     check("clingcon.sign_opt", "no", "no");

@@ -19,6 +19,7 @@
 - divide sum constraints by the greatest common divisor of their coefficients and round the bound
 - support domains with gaps without introducing literals or clauses for the values in between, as in `&dom { 0; 457 } = x`
 - restrict domains using equalities, as in `&sum { x } = 457*b` (`--propagate-domains`)
+- add option `--split-sums` to split long sum constraints using variables for partial sums, which can speed up knapsack-like problems (off by default)
 - avoid enumerating domains of variables for equalities in bodies (#95)
 - detect cycles of sum constraints that tighten each other's bounds in small steps (`--detect-cycles`, reported as `Cycles` in the statistics)
 - prefer values with small costs for variables in objectives and optionally also follow constraints (`--sign-opt`)

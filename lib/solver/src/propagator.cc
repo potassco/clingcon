@@ -77,7 +77,7 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
 
         // Note: The negated constraint is rounded correctly, too.
         auto elems = in_elems;
-        rhs = floordiv(rhs, divide_by_gcd_(elems));
+        rhs = floordiv(rhs, divide_by_gcd(elems));
 
         propagator_.add_constraint(SumConstraint::create(lit, rhs, elems, propagator_.config().sort_constraints));
         if (strict) {
@@ -99,7 +99,7 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
 
     void add_equality(CoVarVec const &elems, val_t rhs) override {
         auto &[divided, value] = equalities_.emplace_back(elems, rhs);
-        auto divisor = divide_by_gcd_(divided);
+        auto divisor = divide_by_gcd(divided);
         assert(rhs % divisor == 0);
         value = rhs / divisor;
     }
@@ -274,22 +274,6 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
         var_t var;
         IntervalSet<val_t> elems;
     };
-
-    //! Divide the coefficients of the elements by their greatest common divisor
-    //! and return it.
-    static auto divide_by_gcd_(CoVarVec &elems) -> val_t {
-        val_t divisor = 0;
-        for (auto const &[co, var] : elems) {
-            divisor = std::gcd(divisor, co);
-        }
-        if (divisor <= 1) {
-            return 1;
-        }
-        for (auto &[co, var] : elems) {
-            co /= divisor;
-        }
-        return divisor;
-    }
 
     //! Combine the objective from previous steps with the added elements.
     void simplify_minimize_() {
@@ -480,6 +464,7 @@ void Propagator::add_statistics_(Clingo::Stats root, Statistics &stats) {
     auto translate = clingcon.insert("Translate", StatsType::map).map();
     translate.insert("Constraints removed", StatsType::value) = static_cast<double>(stats.translate_removed);
     translate.insert("Constraints added", StatsType::value) = static_cast<double>(stats.translate_added);
+    translate.insert("Variables added", StatsType::value) = static_cast<double>(stats.translate_variables);
     translate.insert("Clauses", StatsType::value) = static_cast<double>(stats.translate_clauses);
     translate.insert("Weight constraints", StatsType::value) = static_cast<double>(stats.translate_wcs);
     translate.insert("Literals", StatsType::value) = static_cast<double>(stats.translate_literals);

@@ -571,6 +571,24 @@ class ConfigDomains {
     Config *cfg_;
 };
 
+class ConfigSplitSums {
+  public:
+    explicit ConfigSplitSums(Config &cfg) : cfg_{&cfg} {}
+
+    void set(std::string_view value) { cfg_->set_split_limit(parse_num<uint32_t>(value)); }
+
+    [[nodiscard]] auto get() const -> std::optional<std::string> { return std::to_string(cfg_->split_limit()); }
+
+    static auto desc() {
+        return format("Split long sum constraints using variables for partial sums [", DEFAULT_SPLIT_LIMIT,
+                      "]\n"
+                      "      <n>: split constraints with more than <n> variables (0 to disable)");
+    }
+
+  private:
+    Config *cfg_;
+};
+
 class ConfigCycles {
   public:
     explicit ConfigCycles(Config &cfg) : cfg_{&cfg} {}
@@ -776,6 +794,7 @@ struct clingcon_theory {
             cnf.add("clingcon.refine_introduce", ConfigIntroduce::desc(), ConfigIntroduce{theory_cfg});
             cnf.add("clingcon.propagate_chain", ConfigChain::desc(), ConfigChain{theory_cfg});
             cnf.add("clingcon.propagate_domains", ConfigDomains::desc(), ConfigDomains{theory_cfg});
+            cnf.add("clingcon.split_sums", ConfigSplitSums::desc(), ConfigSplitSums{theory_cfg});
             cnf.add("clingcon.detect_cycles", ConfigCycles::desc(), ConfigCycles{theory_cfg});
             cnf.add("clingcon.split_all", ConfigSplit::desc(), ConfigSplit{theory_cfg});
             ctl.parse_string(Clingcon::THEORY);
@@ -902,6 +921,7 @@ struct clingcon_theory {
             opts.add(group, "refine-introduce", ConfigIntroduce::desc(), parser_thread<ConfigIntroduce>(config), true);
             opts.add(group, "propagate-chain", ConfigChain::desc(), parser_thread<ConfigChain>(config), true);
             opts.add(group, "propagate-domains", ConfigDomains::desc(), parser<ConfigDomains>(config), false, "<n>");
+            opts.add(group, "split-sums", ConfigSplitSums::desc(), parser<ConfigSplitSums>(config), false, "<n>");
             opts.add(group, "detect-cycles", ConfigCycles::desc(), parser<ConfigCycles>(config), false, "<n>");
             opts.add(group, "split-all", ConfigSplit::desc(), parser_thread<ConfigSplit>(config), true);
 

@@ -58,6 +58,12 @@ class AbstractConstraint;
 class AbstractConstraintState;
 using UniqueConstraint = std::unique_ptr<AbstractConstraint, Destroy>;
 using ConstraintVec = std::vector<UniqueConstraint>;
+
+//! Constraints and variables added while translating constraints.
+struct Additions {
+    ConstraintVec &constraints;       //!< the vector to append constraints to
+    std::map<CoVarVec, var_t> sums{}; //!< variables that are equal to partial sums
+};
 using UniqueConstraintState = std::unique_ptr<AbstractConstraintState, Destroy>;
 
 constexpr val_t MOGRIFY_FACTOR = 10;
@@ -108,7 +114,7 @@ class AbstractConstraintState {
     //!
     //! By default, constraints are not translated.
     [[nodiscard]] virtual auto translate([[maybe_unused]] Config const &config, [[maybe_unused]] Solver &solver,
-                                         [[maybe_unused]] InitClauseCreator &cc, [[maybe_unused]] ConstraintVec &added)
+                                         [[maybe_unused]] InitClauseCreator &cc, [[maybe_unused]] Additions &added)
         -> Translation {
         return Translation::keep;
     }
