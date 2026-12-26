@@ -1052,6 +1052,29 @@ template <class TermVec>
     return true;
 }
 
+// Divide the coefficients by their greatest common divisor and round the right
+// hand side.
+//
+// Returns false if equality cannot hold because the right hand side is not
+// divisible. In this case, nothing is changed.
+template <class TermVec> [[nodiscard]] auto divide_by_gcd(TermVec &elements, std::string_view op, val_t &rhs) -> bool {
+    val_t d = 0;
+    for (auto const &element : elements) {
+        d = std::gcd(d, element.first);
+    }
+    if (d <= 1) {
+        return true;
+    }
+    if (rhs % d != 0 && (op == "=" || op == "!=")) {
+        return false;
+    }
+    for (auto &element : elements) {
+        element.first /= d;
+    }
+    rhs = op == "<=" || op == ">" ? floordiv(rhs, d) : ceildiv(rhs, d);
+    return true;
+}
+
 // Adds constraints from the given theory atom to the builder.
 //
 // If `is_sum` is true parses a sum constraint. Otherwise, it parses a
@@ -1076,20 +1099,16 @@ template <class TermVec, bool is_sum = true>
     }
     rhs = simplify(elements, true);
 
-    // divide by gcd
-    auto d = rhs;
-    for (auto const &element : elements) {
-        d = std::gcd(d, element.first);
-    }
-    if (d > 1) {
-        for (auto &element : elements) {
-            element.first /= d;
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+    auto op = std::string_view{guard->first};
+    if (!divide_by_gcd(elements, op, rhs)) {
+        if (op == "=") {
+            return builder.add_clause(std::to_array({-literal}));
         }
-        rhs /= d;
+        return !strict || builder.add_clause(std::to_array({literal}));
     }
 
-    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
-    return normalize_constraint(builder, literal, elements, guard->first, rhs, strict);
+    return normalize_constraint(builder, literal, elements, op, rhs, strict);
 }
 
 // Parses minimize and maximize directives.

@@ -326,6 +326,26 @@ TEST_CASE_METHOD(Fixture, "parsing sum head") {
     REQUIRE(parse("&sum { x; y; z } > 0.") == "2 -> -1*x + -1*y + -1*z <= -1.");
 }
 
+TEST_CASE_METHOD(Fixture, "parsing sum rounding") {
+    REQUIRE(parse("&sum { 4*x; 6*y } <= 3.") == "2 -> 2*x + 3*y <= 1.");
+    REQUIRE(parse("&sum { 4*x; 6*y } <= -3.") == "2 -> 2*x + 3*y <= -2.");
+    REQUIRE(parse("&sum { 4*x; 6*y } < 4.") == "2 -> 2*x + 3*y <= 1.");
+    REQUIRE(parse("&sum { 4*x; 6*y } < 5.") == "2 -> 2*x + 3*y <= 2.");
+    REQUIRE(parse("&sum { 4*x; 6*y } >= 3.") == "2 -> -2*x + -3*y <= -2.");
+    REQUIRE(parse("&sum { 4*x; 6*y } > 3.") == "2 -> -2*x + -3*y <= -2.");
+    REQUIRE(parse("&sum { 4*x; 6*y } > 4.") == "2 -> -2*x + -3*y <= -3.");
+    REQUIRE(parse("&sum { 4*x; 6*y } = 4.") == "2 -> 2*x + 3*y <= 2."
+                                               "2 -> -2*x + -3*y <= -2.");
+    // equality cannot hold
+    REQUIRE(parse("&sum { 4*x; 6*y } = 3.") == "{ -2 }.");
+    REQUIRE(parse("&sum { 4*x; 6*y } != 3.").empty());
+    REQUIRE(parse("a :- &sum { 4*x; 6*y } = 3.") == "{ -2 }.");
+    REQUIRE(parse("a :- &sum { 4*x; 6*y } != 3.") == "{ 2 }.");
+    REQUIRE(parse("a :- &sum { 4*x; 6*y } <= 3.") == "2 -> 2*x + 3*y <= 1."
+                                                     "-2 -> -2*x + -3*y <= -2.");
+    REQUIRE(parse("&nsum { 2*x*y } <= 2*z + 1.").find("<= 0") != std::string::npos);
+}
+
 TEST_CASE_METHOD(Fixture, "parsing sum body") {
     REQUIRE(parse("a :- &sum { x; y; z } = 0.") == "{ -2, 3 }."
                                                    "{ -2, 4 }."
