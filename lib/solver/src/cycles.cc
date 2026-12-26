@@ -123,6 +123,7 @@ auto CycleDetector::record(var_t var, bool upper, SumConstraint const &constrain
     auto &origin = origins[var];
     origin.constraint = &constraint;
     ++origin.count;
+    effort_ += constraint.size();
     return origin.count % limit == 0 && std::has_single_bit(origin.count / limit);
 }
 
@@ -178,6 +179,11 @@ auto CycleDetector::follow_(Clingo::Assignment const &assignment, Node node) -> 
             start = origin->position;
             break;
         }
+        if (effort_ < origin->constraint->size()) {
+            effort_ = 0;
+            break;
+        }
+        effort_ -= origin->constraint->size();
         path_.emplace_back(node);
         origin->position = static_cast<uint32_t>(path_.size());
     }

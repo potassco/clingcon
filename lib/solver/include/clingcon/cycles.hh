@@ -64,6 +64,11 @@ struct Cycle {
 //! For each bound, the detector stores the constraint that tightened it last.
 //! The information just guides the search for cycles. Constraints obtained by
 //! adding up constraints are always valid as long as their literals are true.
+//!
+//! The effort to find cycles is limited by the effort to tighten bounds, both
+//! measured in terms of the sizes of the constraints involved. Otherwise, long
+//! chains of constraints would be followed over and over again. A cycle is still
+//! found because its bounds are tightened repeatedly.
 class CycleDetector {
   public:
     //! Record that a constraint tightened the lower or upper bound of a
@@ -87,6 +92,7 @@ class CycleDetector {
     void clear() {
         lower_.clear();
         upper_.clear();
+        effort_ = 0;
     }
 
     //! Find a cycle starting from the given bound and add up its constraints.
@@ -126,12 +132,13 @@ class CycleDetector {
     //! Follow the origins from the given bound until one is reached again.
     //!
     //! Afterward, the path contains the bounds on the cycle. Returns false if
-    //! there is no cycle.
+    //! there is no cycle or following the path takes too much effort.
     [[nodiscard]] auto follow_(Clingo::Assignment const &assignment, Node node) -> bool;
 
     std::vector<Origin> lower_; //!< the origins of the lower bounds
     std::vector<Origin> upper_; //!< the origins of the upper bounds
     std::vector<Node> path_;    //!< temporary path to find a cycle
+    uint64_t effort_{0};        //!< remaining effort to find cycles
 };
 
 } // namespace Clingcon
