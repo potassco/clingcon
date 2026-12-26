@@ -28,6 +28,7 @@
 #include <clingcon/clause_creator.hh>
 #include <clingcon/config.hh>
 #include <clingcon/cycles.hh>
+#include <clingcon/domain.hh>
 #include <clingcon/interval_set.hh>
 #include <clingcon/objective.hh>
 #include <clingcon/statistics.hh>
@@ -231,6 +232,11 @@ enum class Preference : uint8_t { None, Small, Large };
 //!
 //! The class maintains a stack of lower and upper bounds, which initially
 //! contain the smallest and largest allowed integer.
+//!
+//! The domain of the variable can have gaps. The bounds are always values in
+//! the domain. Order literals for values in a gap are the same as the one for
+//! the preceding value in the domain. All functions accept values in gaps but
+//! the values obtained when traversing literals are always in the domain.
 class VarState {
     using OrderMap = std::map<val_t, lit_t>;                     //!< Map to store order literals.
     using OrderVec = std::vector<lit_t>;                         //!< Vector to store order literals.
@@ -299,14 +305,28 @@ class VarState {
     //! equals the current upper bound.
     [[nodiscard]] auto is_assigned() const -> bool { return lower_bound() == upper_bound(); }
 
-    [[nodiscard]] auto size() const -> val_t { return max_bound() - min_bound(); }
+    //! Get the number of values the variable can take minus one.
+    [[nodiscard]] auto size() const -> val_t { return domain_.position(max_bound()) - domain_.position(min_bound()); }
+
+    //! Get the domain of the variable.
+    [[nodiscard]] auto domain() const -> Domain const & { return domain_; }
+    //! Set the domain of the variable.
+    //!
+    //! This is only possible as long as there are no order literals. The bounds
+    //! must be values in the domain.
+    void set_domain(Domain domain) {
+        assert(!has_literals());
+        domain_ = std::move(domain);
+        lits_ = OrderMap{};
+        assert(domain_.floor(lower_bound()) == lower_bound() && domain_.floor(upper_bound()) == upper_bound());
+    }
 
     //! Get a reference to an existing or newly created literal.
     [[nodiscard]] auto get_or_add_literal(val_t value) -> lit_t & {
         if (auto *map = map_(); map != nullptr && !mogrify_(*map)) {
-            return map->emplace(value, 0).first->second;
+            return map->emplace(domain_.floor(value), 0).first->second;
         }
-        return vec_()[value - offset_];
+        return vec_()[index_(value)];
     }
 
     //! Get the preferred values of the variable.
@@ -319,17 +339,17 @@ class VarState {
     //! Determine if the given value is associated with an order literal.
     [[nodiscard]] auto has_literal(val_t value) const -> bool {
         if (auto const *map = map_(); map != nullptr) {
-            return map->contains(value);
+            return map->contains(domain_.floor(value));
         }
-        return vec_()[value - offset_] != 0;
+        return vec_()[index_(value)] != 0;
     }
     //! Get the literal associated with the value.
     [[nodiscard]] auto get_literal(val_t value) const -> std::optional<lit_t> {
         if (auto const *map = map_(); map != nullptr) {
-            if (auto it = map->find(value); it != map->end()) {
+            if (auto it = map->find(domain_.floor(value)); it != map->end()) {
                 return it->second;
             }
-        } else if (auto lit = vec_()[value - offset_]; lit != 0) {
+        } else if (auto lit = vec_()[index_(value)]; lit != 0) {
             return lit;
         }
         return std::nullopt;
@@ -340,9 +360,9 @@ class VarState {
     //! Unset the literal of the given value.
     void unset_literal(val_t value) {
         if (auto *map = map_(); map != nullptr) {
-            map->erase(value);
+            map->erase(domain_.floor(value));
         } else {
-            vec_()[value - offset_] = 0;
+            vec_()[index_(value)] = 0;
         }
     }
 
@@ -362,38 +382,36 @@ class VarState {
     //! Traverse literals preceding value.
     template <typename F> [[nodiscard]] auto with_lt(val_t value, F &&f) const {
         if (auto const *map = map_(); map != nullptr) {
-            return call_map_(std::forward<F>(f), ReverseIteratorMap{map->lower_bound(value)}, map->rend());
+            return call_map_(std::forward<F>(f), ReverseIteratorMap{map->lower_bound(domain_.floor(value))},
+                             map->rend());
         }
-        auto const &vec = vec_();
-        auto offset = std::min<val_t>(std::max(0, value - offset_), static_cast<val_t>(vec.size()));
-        return call_vec_(std::forward<F>(f), ReverseIteratorVec{vec.begin() + offset}, vec.rend());
+        return call_vec_(std::forward<F>(f), ReverseIteratorVec{vec_at_(index_(value))}, vec_().rend());
     }
     //! Traverse literals preceding and including value.
     template <typename F> [[nodiscard]] auto with_le(val_t value, F &&f) const {
         if (auto const *map = map_(); map != nullptr) {
             return call_map_(std::forward<F>(f), ReverseIteratorMap{map->upper_bound(value)}, map->rend());
         }
-        auto const &vec = vec_();
-        auto offset = std::min<val_t>(std::max(0, value - offset_ + 1), static_cast<val_t>(vec.size()));
-        return call_vec_(std::forward<F>(f), ReverseIteratorVec{vec.begin() + offset}, vec.rend());
+        return call_vec_(std::forward<F>(f), ReverseIteratorVec{vec_at_(index_(value) + 1)}, vec_().rend());
     }
     //! Traverse literals succeeding value.
     template <typename F> [[nodiscard]] auto with_gt(val_t value, F &&f) const {
         if (auto const *map = map_(); map != nullptr) {
             return call_map_(std::forward<F>(f), map->upper_bound(value), map->end());
         }
-        auto const &vec = vec_();
-        auto offset = std::min<val_t>(std::max(0, value - offset_ + 1), static_cast<val_t>(vec.size()));
-        return call_vec_(std::forward<F>(f), vec.begin() + offset, vec.end());
+        return call_vec_(std::forward<F>(f), vec_at_(index_(value) + 1), vec_().end());
     }
     //! Traverse literals succeeding and including value.
     template <typename F> [[nodiscard]] auto with_ge(val_t value, F &&f) const {
         if (auto const *map = map_(); map != nullptr) {
-            return call_map_(std::forward<F>(f), map->lower_bound(value), map->end());
+            return call_map_(std::forward<F>(f), map->lower_bound(domain_.floor(value)), map->end());
         }
-        auto const &vec = vec_();
-        auto offset = std::min<val_t>(std::max(0, value - offset_), static_cast<val_t>(vec.size()));
-        return call_vec_(std::forward<F>(f), vec.begin() + offset, vec.end());
+        return call_vec_(std::forward<F>(f), vec_at_(index_(value)), vec_().end());
+    }
+
+    //! Determine if there are any order literals.
+    [[nodiscard]] auto has_literals() const -> bool {
+        return with([](auto ib, auto ie, auto, auto, auto) -> bool { return ib != ie; });
     }
 
     //! Get preceding literal.
@@ -445,6 +463,15 @@ class VarState {
         return *std::get_if<OrderVec>(&lits_);
     }
 
+    //! Get the index of the literal for the given value in the vector.
+    [[nodiscard]] auto index_(val_t value) const -> val_t { return domain_.position(value) - offset_; }
+    //! Get an iterator to the literal with the given index.
+    //!
+    //! Indices outside of the vector are mapped to its beginning and end.
+    [[nodiscard]] auto vec_at_(val_t index) const -> IteratorVec {
+        return vec_().begin() + std::clamp<val_t>(index, 0, static_cast<val_t>(vec_().size()));
+    }
+
     //! Replace the map by a vector if it contains sufficiently many literals.
     //!
     //! The map must not be used anymore if the function returns true.
@@ -455,10 +482,10 @@ class VarState {
         // bounds.
         if (static_cast<val_t>(map.size()) > size() / MOGRIFY_FACTOR && min_bound() <= map.begin()->first &&
             map.rbegin()->first < max_bound()) {
-            offset_ = min_bound();
+            offset_ = domain_.position(min_bound());
             OrderVec vec(size());
             for (auto [val, lit] : map) {
-                vec[val - offset_] = lit;
+                vec[index_(val)] = lit;
             }
             lits_ = std::move(vec);
             return true;
@@ -467,15 +494,16 @@ class VarState {
     }
 
     [[nodiscard]] auto get_val_(IteratorVec it) const -> val_t {
-        return static_cast<val_t>(it - vec_().begin() + offset_);
+        return domain_.value(static_cast<val_t>(it - vec_().begin() + offset_));
     }
 
     [[nodiscard]] val_t get_val_(ReverseIteratorVec it) const { // NOLINT
-        return static_cast<val_t>(vec_().rend() - it + offset_) - 1;
+        return domain_.value(static_cast<val_t>(vec_().rend() - it + offset_) - 1);
     }
 
     var_t var_;                               //!< variable associated with the state
-    val_t offset_{0};                         //!< value of the first literal in the vector
+    val_t offset_{0};                         //!< position of the first literal in the vector
+    Domain domain_;                           //!< the values the variable can take
     Bound lower_;                             //!< lower bound of the variable
     Bound upper_;                             //!< upper bound of the variable
     std::variant<OrderMap, OrderVec> lits_;   //!< map from values to literals
@@ -604,6 +632,12 @@ class Solver {
     //! The bounds of the variable are updated by the next call to
     //! Solver::propagate_facts or Solver::simplify.
     [[nodiscard]] auto restrict_bounds(AbstractClauseCreator &cc, VarState &vs, val_t lower, val_t upper) -> bool;
+
+    //! Restrict the values of a variable on the top level.
+    //!
+    //! Values in gaps are only removed from the domain of the variable if there
+    //! are no order literals yet. Otherwise, they are excluded using clauses.
+    [[nodiscard]] auto restrict_domain(AbstractClauseCreator &cc, VarState &vs, IntervalSet<val_t> values) -> bool;
 
     //! Integrate pending facts into the bounds of variables without propagating
     //! constraints.
@@ -763,6 +797,11 @@ class Solver {
     //! an inconsistency. Order literals are only checked if there are no pending
     //! facts.
     void check_state_();
+
+    //! Add clauses ensuring that the variable takes a value in the given
+    //! non-empty domain if the literal is true.
+    [[nodiscard]] auto add_dom_(AbstractClauseCreator &cc, lit_t lit, VarState &vs, IntervalSet<val_t> const &domain)
+        -> bool;
 
     //! Fix the literal of a value without a literal on the top level.
     //!

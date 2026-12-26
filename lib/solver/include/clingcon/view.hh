@@ -77,6 +77,24 @@ template <bool is_negated> class View {
         }
     }
 
+    //! Get the largest value in the domain less than or equal to the given one.
+    [[nodiscard]] auto floor(val_t value) const -> val_t {
+        return negated ? -vs_.domain().next(-value - 1) : vs_.domain().floor(value);
+    }
+
+    //! Get the smallest value in the domain greater than the given one.
+    [[nodiscard]] auto next(val_t value) const -> val_t {
+        return negated ? -vs_.domain().floor(-value - 1) : vs_.domain().next(value);
+    }
+
+    //! Count the values in the domain that are at least lower but smaller than
+    //! upper.
+    [[nodiscard]] auto count(val_t lower, val_t upper) const -> val_t {
+        auto const &dom = vs_.domain();
+        return negated ? dom.position(-lower) - dom.position(-upper)
+                       : dom.position(upper - 1) - dom.position(lower - 1);
+    }
+
     //! Traverse the literals for `view <= v` with `v > value`.
     //!
     //! See VarState::with_gt().

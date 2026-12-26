@@ -966,6 +966,45 @@ TEST_CASE_METHOD(Fixture, "conditional sum", "[solving]") {
     }
 }
 
+TEST_CASE_METHOD(Fixture, "domains with gaps", "[solving]") {
+    SECTION("sums") {
+        REQUIRE(solve("&dom{0;457}=x. &dom{0;5;6;100}=y. &sum{x; -5*y} <= -20.") ==
+                S({"x=0 y=100", "x=0 y=5", "x=0 y=6", "x=457 y=100"}));
+        REQUIRE(solve("&dom{-9; -3;0;4}=x. &dom{-7.. -6;2}=y. &sum{x; -1*y} = 3.") == S({"x=-3 y=-6"}));
+        REQUIRE(solve("&dom{0;3;9}=x. &dom{0;4}=y. {a}. a :- &sum{x;y} >= 7. :- a, &sum{x;y} < 7.") ==
+                S({"a x=3 y=4", "a x=9 y=0", "a x=9 y=4", "x=0 y=0", "x=0 y=4", "x=3 y=0"}));
+        REQUIRE(solve("&dom{0;5}=x. {a}. &sum{x:a} >= 1.") == S({"a x=5"}));
+        REQUIRE(solve("&dom{-4;0;3}=x. &dom{-4;0;3}=y. &nsum{x*y} >= 9.") == S({"x=-4 y=-4", "x=3 y=3"}));
+    }
+    SECTION("distinct and disjoint") {
+        REQUIRE(solve("&dom{1;5}=x. &dom{1;5}=y. &dom{1;3;5}=z. &distinct{x;y;z}.") ==
+                S({"x=1 y=5 z=3", "x=5 y=1 z=3"}));
+        REQUIRE(solve("&dom{0;4}=x. &dom{0;2}=y. &dom{2;6}=z. &disjoint{x@2;y@2;z@2}.") ==
+                S({"x=0 y=2 z=6", "x=4 y=0 z=2", "x=4 y=0 z=6", "x=4 y=2 z=6"}));
+    }
+    SECTION("excluded values") {
+        REQUIRE(solve("&dom{0..4}=x. &sum{x} != 2. :- &sum{2*x} = 6. &sum{3*x} != 4.") == S({"x=0", "x=1", "x=4"}));
+        REQUIRE(solve("&dom{0..2}=x. &sum{x} != 0. &sum{x} != 2.") == S({"x=1"}));
+        REQUIRE(solve("&dom{0..1}=x. &sum{x} != 0. &sum{x} != 1.") == S({}));
+    }
+    SECTION("several domains") {
+        REQUIRE(solve("&dom{0;2;4;6}=x. &dom{1..2;5..9}=x.") == S({"x=2", "x=6"}));
+        REQUIRE(solve("&dom{0;2;4}=x. &dom{1;3}=x.") == S({}));
+        REQUIRE(solve("&dom{0;2;4;6}=x. {a}. &dom{1..2;6}=x :- a. :- not a, &sum{x} <= 3.") ==
+                S({"a x=2", "a x=6", "x=4", "x=6"}));
+    }
+    SECTION("multi-shot") {
+        // the domain is restricted before and after introducing literals
+        REQUIRE(solve_multi("#program a.\n"
+                            "&dom{0;3;5..7;20}=x. {a}. :- a, &sum{x} <= 4."
+                            "#program b.\n"
+                            "&dom{3..6}=x. &dom{0;9}=y. &sum{x;y} >= 6.",
+                            {{"a", {}}, {"b", {}}}) ==
+                S({"a x=20", "a x=5", "a x=6", "a x=7", "x=0", "x=20", "x=3", "x=5", "x=6", "x=7", "---", "a x=5 y=9",
+                   "a x=6 y=0", "a x=6 y=9", "x=3 y=9", "x=5 y=9", "x=6 y=0", "x=6 y=9"}));
+    }
+}
+
 TEST_CASE_METHOD(Fixture, "multishot", "[solving]") {
     REQUIRE(solve_multi("#program a.\n"
                         "&dom{ 1..2 } = a.\n"

@@ -185,7 +185,12 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
     }
 
     [[nodiscard]] auto add_dom(lit_t lit, var_t var, IntervalSet<val_t> const &elems) -> bool override {
-        if (!cc_.assignment().is_false(lit)) {
+        if (cc_.assignment().is_true(lit)) {
+            auto [it, inserted] = fact_doms_.try_emplace(var, elems);
+            if (!inserted) {
+                it->second.intersect(elems);
+            }
+        } else if (!cc_.assignment().is_false(lit)) {
             doms_.emplace_back(lit, var, elems);
         }
         return true;
@@ -197,6 +202,9 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
 
     //! Finish parsing by adding all constraints that introduce order literals.
     //!
+    //! Domains given by facts are added first because values can only be removed
+    //! from the domains of variables without order literals.
+    //!
     //! The signs of the literals depend on the objective. Hence, this has to
     //! happen after all elements of the objective have been added.
     [[nodiscard]] auto finish() -> bool {
@@ -204,7 +212,12 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
         if (propagator_.config().sign_minimize != SignMinimize::None) {
             prefer_small_costs_();
         }
-        return std::ranges::all_of(
+        return std::ranges::all_of(fact_doms_,
+                                   [this](auto const &dom) -> bool {
+                                       return propagator_.add_dom(cc_, TRUE_LIT, dom.first, dom.second);
+                                   }) &&
+               propagator_.restrict_aux_domains(cc_) &&
+               std::ranges::all_of(
                    doms_,
                    [this](auto const &dom) -> bool { return propagator_.add_dom(cc_, dom.lit, dom.var, dom.elems); }) &&
                std::ranges::all_of(simple_, [this](auto const &con) -> bool {
@@ -322,6 +335,7 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
     std::map<int, CoVarVec, std::greater<>> minimize_elems_;
     MinimizeConstraint::Levels levels_;
     std::vector<Simple> simple_;
+    std::map<var_t, IntervalSet<val_t>> fact_doms_;
     std::vector<Domain> doms_;
 };
 
@@ -486,6 +500,21 @@ void Propagator::show_signature(std::string_view name, size_t arity) {
 
 auto Propagator::add_dom(AbstractClauseCreator &cc, lit_t lit, var_t var, IntervalSet<val_t> const &domain) -> bool {
     return master_().add_dom(cc, lit, var, domain);
+}
+
+auto Propagator::restrict_aux_domains(AbstractClauseCreator &cc) -> bool {
+    auto &master = master_();
+    return std::ranges::all_of(aux_map_, [&](auto const &entry) -> bool {
+        auto [var_lit, aux] = entry;
+        auto &vs_aux = master.var_state(aux);
+        if (var_lit.first == INVALID_VAR || vs_aux.has_literals()) {
+            return true;
+        }
+        auto const &vs_var = master.var_state(var_lit.first);
+        auto values = vs_var.domain().intervals(vs_var.lower_bound(), vs_var.upper_bound());
+        values.add(0, 1);
+        return master.restrict_domain(cc, vs_aux, std::move(values));
+    });
 }
 
 auto Propagator::add_simple(AbstractClauseCreator &cc, lit_t clit, val_t co, var_t var, val_t rhs, bool strict)

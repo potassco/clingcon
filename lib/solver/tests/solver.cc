@@ -170,4 +170,62 @@ TEST_CASE("view", "[view]") {
     });
 }
 
+TEST_CASE("order literals with gaps", "[view]") {
+    // values 0, 1, 5, and 457
+    IntervalSet<val_t> values;
+    values.add(0, 2);
+    values.add(5, 6);
+    values.add(457, 458);
+    VarState vs(0, 0, 457);
+    vs.set_domain(Domain{values});
+    REQUIRE(vs.size() == 3);
+    REQUIRE(!vs.has_literals());
+
+    // Note: Literals are stored in a vector because there are just a few values.
+    using Opt = VarState::OrderLiteralOpt;
+    vs.set_literal(3, 7);
+    vs.set_literal(456, 8);
+    REQUIRE(vs.has_literals());
+    REQUIRE(!vs.has_literal(0));
+    for (val_t value : {1, 2, 4}) {
+        REQUIRE(vs.get_literal(value) == 7);
+        REQUIRE(vs.order_lit_le(value) == Opt{{7, 1}});
+        REQUIRE(vs.order_lit_ge(value) == Opt{{7, 1}});
+        REQUIRE(vs.lit_lt(value) == 0);
+        REQUIRE(vs.lit_gt(value) == 8);
+    }
+    for (val_t value : {5, 100, 456}) {
+        REQUIRE(vs.get_literal(value) == 8);
+        REQUIRE(vs.order_lit_ge(value) == Opt{{8, 5}});
+        REQUIRE(vs.lit_lt(value) == 7);
+        REQUIRE(vs.lit_gt(value) == 0);
+    }
+
+    with_view(vs, 1, [](auto view, sum_t) -> void {
+        REQUIRE(view.floor(456) == 5);
+        REQUIRE(view.next(1) == 5);
+        REQUIRE(view.next(100) == 457);
+        REQUIRE(view.count(0, 457) == 3);
+        REQUIRE(view.count(1, 6) == 2);
+    });
+    // values -457, -5, -1, and 0
+    with_view(vs, -1, [](auto view, sum_t) -> void {
+        REQUIRE(view.floor(-1) == -1);
+        REQUIRE(view.floor(-2) == -5);
+        REQUIRE(view.floor(-6) == -457);
+        REQUIRE(view.next(-457) == -5);
+        REQUIRE(view.next(-5) == -1);
+        REQUIRE(view.next(-100) == -5);
+        REQUIRE(view.count(-457, 0) == 3);
+        REQUIRE(view.count(-5, 0) == 2);
+        // -x<=-5 is equivalent to not x<=4
+        REQUIRE(view.order_lit_ge(-5) == Opt{{-7, -2}});
+        REQUIRE(view.next(-2) == -1);
+    });
+
+    vs.unset_literal(2);
+    REQUIRE(!vs.has_literal(1));
+    REQUIRE(vs.lit_lt(457) == 8);
+}
+
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers)

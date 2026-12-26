@@ -104,6 +104,12 @@ class Propagator final : public Clingo::Heuristic {
     [[nodiscard]] auto add_dom(AbstractClauseCreator &cc, lit_t lit, var_t var, IntervalSet<val_t> const &domain)
         -> bool;
 
+    //! Restrict the domains of auxiliary variables for conditional terms.
+    //!
+    //! They can only take the values of the associated variable and zero. This
+    //! has to be called before adding constraints introducing order literals.
+    [[nodiscard]] auto restrict_aux_domains(AbstractClauseCreator &cc) -> bool;
+
     //! Add a constraint that can be represented by an order literal.
     [[nodiscard]] auto add_simple(AbstractClauseCreator &cc, lit_t clit, val_t co, var_t var, val_t rhs, bool strict)
         -> bool;

@@ -140,9 +140,12 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         }
 
         // calculate the first value that violates the constraint
-        auto delta = max_multiple(co, slack) + 1;
-        auto bound = static_cast<val_t>(view.lower() + delta - 1);
-        assert(!fits(co, delta, slack) && fits(co, delta - 1, slack));
+        //
+        // Note: The upper bound violates the constraint. Hence, the values
+        // below are representable.
+        auto bound = view.floor(static_cast<val_t>(view.lower() + max_multiple(co, slack)));
+        auto delta = static_cast<sum_t>(view.next(bound)) - view.lower();
+        assert(!fits(co, delta, slack) && fits(co, static_cast<sum_t>(bound) - view.lower(), slack));
 
         // the literal has already been propagated
         if (view.has_literal(bound) && ass.is_true(view.get_literal(solver, cc, bound))) {
@@ -253,6 +256,7 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         // the smallest bound for which the slack stays negative
         auto value = std::max<sum_t>(current + max_multiple(co, slack) + 1, view.min());
         assert(value < current);
+        value = view.next(static_cast<val_t>(value - 1));
         // The literal can be dropped if the initial bound is enough.
         //
         // Note: This is important for multiple levels because variables on
@@ -269,11 +273,11 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         uint64_t found = 0;
         // refine reason literal
         if (auto olit = view.order_lit_ge(static_cast<val_t>(value - 1));
-            olit.has_value() && olit->second + 1 < current) {
+            olit.has_value() && view.next(olit->second) < current) {
             found = 1;
-            add_multiple(slack, co, current - (olit->second + 1));
+            add_multiple(slack, co, current - view.next(olit->second));
             assert(is_negative(slack));
-            current = olit->second + 1;
+            current = view.next(olit->second);
             // Note: The literal might have been introduced and made true
             // during constraint propagation.
             if (!ass.is_false(olit->first)) {
@@ -422,23 +426,32 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
             if (view.lower() != view.upper()) {
                 n += 1;
             }
-            estimate += end - view.lower();
+            estimate += view.count(view.lower(), static_cast<val_t>(end));
         });
         return n > 0 ? static_cast<double>(estimate) / static_cast<double>(n) : 0;
     }
 
-    //! Get the weight of literals in the weight constraint.
+    //! Call the given function with the values and weights of the literals in
+    //! the weight constraint.
     //!
-    //! Weights exceeding the slack violate the constraint alone and can be
-    //! reduced.
-    static auto weight_(sum_t co, sum_t slack) -> sum_t { return std::min(co, slack + 1); }
+    //! If the value of a view exceeds the passed one, it is at least the next
+    //! value in the domain, which gives the weight. Weights exceeding the slack
+    //! violate the constraint alone and can be reduced.
+    template <class V, class F> static void visit_weights_(V view, sum_t co, sum_t end, sum_t slack, F f) {
+        for (auto value = view.lower(); value < end;) {
+            auto next = view.next(value);
+            f(value, std::min(co * (static_cast<sum_t>(next) - value), slack + 1));
+            value = next;
+        }
+    }
 
     //! Check if the sum of weights is in the range supported by clasp.
     auto weights_fit_(Solver &solver, sum_t slack) const -> bool {
         constexpr sum_t max = std::numeric_limits<val_t>::max();
         sum_t sum = 0;
         visit_ranges_(solver, slack, [&](auto view, sum_t co, sum_t end) -> void {
-            sum = std::min(max, sum + (weight_(co, slack) * (end - view.lower())));
+            visit_weights_(view, co, end, slack,
+                           [&](val_t, sum_t weight) -> void { sum = std::min(max, sum + weight); });
         });
         return slack < max && sum < max;
     }
@@ -447,10 +460,9 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
     auto weight_translate_(Solver &solver, InitClauseCreator &cc, sum_t slack) const -> bool {
         std::vector<Clingo::WeightedLiteral> wlits;
         visit_ranges_(solver, slack, [&](auto view, sum_t co, sum_t end) -> void {
-            for (sum_t value = view.lower(); value != end; ++value) {
-                wlits.emplace_back(-view.get_literal(solver, cc, static_cast<val_t>(value)),
-                                   static_cast<val_t>(weight_(co, slack)));
-            }
+            visit_weights_(view, co, end, slack, [&](val_t value, sum_t weight) -> void {
+                wlits.emplace_back(-view.get_literal(solver, cc, value), static_cast<val_t>(weight));
+            });
         });
         // Note: For strict constraints, we can actually use the equivalence
         // here and only add one weight constraint instead of two. In the
@@ -487,8 +499,8 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
             size_t index; //!< index of the variable
             sum_t first;  //!< smallest bound to select
             sum_t last;   //!< largest (and next) bound to select
-            sum_t lower;  //!< value of parameter lower after selecting last
-            sum_t upper;  //!< value of parameter upper after selecting last
+            sum_t lower;  //!< value of parameter lower before selecting a bound
+            sum_t upper;  //!< value of parameter upper before selecting a bound
         };
         std::vector<Node> todo;
 
@@ -496,12 +508,13 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
             assert(lower >= 0 && upper < 0 && index < constraint_.size());
             auto [co, var] = constraint_[index];
             return with_view(solver.var_state(var), co, [&](auto view, sum_t co) -> bool {
-                auto first = std::max<sum_t>(view.lower() - 1, view.upper() + floordiv<sum_t>(upper, co));
-                auto last = std::min<sum_t>(view.upper() - 1, view.lower() + floordiv<sum_t>(lower, co));
-                assert(view.lower() <= last + 1 && first <= view.upper());
-                todo.emplace_back(Node{index, first, last, lower - (co * (last - view.lower() + 1)),
-                                       upper + (co * (view.upper() - last - 1))});
-                return expand(last - first + 1);
+                auto first = view.floor(
+                    static_cast<val_t>(std::max<sum_t>(view.lower() - 1, view.upper() + floordiv<sum_t>(upper, co))));
+                auto last = view.floor(
+                    static_cast<val_t>(std::min<sum_t>(view.upper() - 1, view.lower() + floordiv<sum_t>(lower, co))));
+                assert(view.lower() <= view.next(last) && first <= view.upper());
+                todo.emplace_back(Node{index, first, last, lower, upper});
+                return expand(first <= last ? view.count(first, last + 1) : 0);
             });
         };
 
@@ -517,10 +530,15 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
 
             // select the next bound and advance the node
             auto [index, first, last, lower, upper] = node;
-            auto co = std::abs(static_cast<sum_t>(constraint_[index].first));
-            --node.last;
-            node.lower += co;
-            node.upper += co;
+            auto [co, var] = constraint_[index];
+            with_view(solver.var_state(var), co, [&](auto view, sum_t co) -> void {
+                // Note: If the bound is violated, the view is at least the next
+                // value in the domain.
+                sum_t next = view.next(static_cast<val_t>(last));
+                lower -= co * (next - view.lower());
+                upper += co * (view.upper() - next);
+                node.last = view.floor(static_cast<val_t>(last - 1));
+            });
 
             select(index, last);
             if (!(lower < 0 ? clause(index + 1) : push(index + 1, lower, upper))) {
@@ -669,8 +687,10 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
             for (auto [co, var] : co_vars) {
                 auto &vs = solver.var_state(var);
                 cc.add_minimize(TRUE_LIT, co * vs.min_bound(), priority);
-                for (auto value = vs.min_bound(); value < vs.max_bound(); ++value) {
-                    cc.add_minimize(-solver.get_literal(cc, vs, value), co, priority);
+                for (auto value = vs.min_bound(); value < vs.max_bound();) {
+                    auto next = vs.domain().next(value);
+                    cc.add_minimize(-solver.get_literal(cc, vs, value), co * (next - value), priority);
+                    value = next;
                 }
             }
         }
@@ -711,8 +731,7 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
         int64_t size = 0;
         for (auto const &level : constraint_.levels()) {
             for (auto [co, var] : level.co_vars) {
-                auto &vs = solver.var_state(var);
-                size += static_cast<int64_t>(vs.max_bound()) - vs.min_bound();
+                size += solver.var_state(var).size();
             }
         }
         return size;
@@ -722,8 +741,11 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
     auto weights_fit_(Solver &solver) const -> bool {
         return std::ranges::all_of(constraint_.levels(), [&solver](auto const &level) -> bool {
             return std::ranges::all_of(level.co_vars, [&solver](auto co_var) -> bool {
-                auto weight = static_cast<sum_t>(co_var.first) * solver.var_state(co_var.second).min_bound();
-                return std::in_range<val_t>(weight);
+                auto const &vs = solver.var_state(co_var.second);
+                auto co = static_cast<sum_t>(co_var.first);
+                // Note: Weights are multiplied by the distance between values.
+                auto step = vs.domain().has_gaps() ? static_cast<sum_t>(vs.max_bound()) - vs.min_bound() : 1;
+                return std::in_range<val_t>(co * vs.min_bound()) && std::in_range<val_t>(co * step);
             });
         });
     }

@@ -275,6 +275,10 @@ class DistinctConstraintState final : public AbstractConstraintState {
         if (b == TRUE_LIT) {
             return a;
         }
+        // the value is not in the domain
+        if (a == -b) {
+            return -TRUE_LIT;
+        }
         auto lit = cc.add_literal();
         if (!cc.add_clause(std::to_array({-a, -b, lit})) || !cc.add_clause(std::to_array({a, -lit})) ||
             !cc.add_clause(std::to_array({b, -lit}))) {
@@ -337,14 +341,15 @@ class DistinctConstraintState final : public AbstractConstraintState {
         values.add(lower, lower + 1);
         for (auto [co, var] : constraint_[idx]) {
             IntervalSet<sum_t> current{values};
-            auto &vs = solver.var_state(var);
-            sum_t add = std::abs(co);
-            for (val_t i = vs.lower_bound(), e = vs.upper_bound(); i != e; ++i) {
-                for (auto [l, u] : current) {
-                    values.add(l + add, u + add);
+            with_view(solver.var_state(var), co, [&](auto view, sum_t co) -> void {
+                for (auto value = view.lower(); value != view.upper();) {
+                    value = view.next(value);
+                    auto add = co * (static_cast<sum_t>(value) - view.lower());
+                    for (auto [l, u] : current) {
+                        values.add(l + add, u + add);
+                    }
                 }
-                add += std::abs(co);
-            }
+            });
         }
 
         return values;

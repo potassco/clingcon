@@ -367,6 +367,7 @@ void Solver::litmap_add_(VarState &vs, val_t val, lit_t lit) {
     if (offset >= litmap_.size()) {
         litmap_.resize(offset + 1);
     }
+    val = vs.domain().floor(val);
     auto ps = update_litmap_(vs, lit, val);
     litmap_[offset] = LitmapEntry{lit, vs.var(), val, ps.first, ps.second};
 }
@@ -434,6 +435,7 @@ auto Solver::update_literal(AbstractClauseCreator &cc, VarState &vs, val_t value
 
 auto Solver::add_fact_(VarState &vs, val_t value, bool truth) -> lit_t {
     auto lit = truth ? TRUE_LIT : -TRUE_LIT;
+    value = vs.domain().floor(value);
     update_litmap_(vs, lit, value);
     vs.set_literal(value, lit);
     factmap_.emplace_back(lit, vs.var(), value);
@@ -617,7 +619,7 @@ auto Solver::update_bound_(Level &lvl, AbstractClauseCreator &cc, var_t var, lit
     auto &vs = var_state(var);
     // Note: In terms of the view, literal lit implies view <= bound.
     auto view = View<negated>{vs};
-    auto bound = negated ? -value - 1 : value;
+    auto bound = negated ? -vs.domain().next(value) : value;
     // Note: This keeps the state consistent.
     if (bound < view.lower()) {
         static_cast<void>(cc.add_clause(std::to_array({view.get_literal(*this, cc, view.lower() - 1), -lit})) &&
@@ -626,16 +628,18 @@ auto Solver::update_bound_(Level &lvl, AbstractClauseCreator &cc, var_t var, lit
     }
     if (bound < view.upper()) {
         if constexpr (negated) {
-            lvl.update_bound(var, vs.lower(), lower_changes_, value + 1);
+            lvl.update_bound(var, vs.lower(), lower_changes_, -bound);
         } else {
-            lvl.update_bound(var, vs.upper(), upper_changes_, value);
+            lvl.update_bound(var, vs.upper(), upper_changes_, bound);
         }
     }
     assert(vs.lower_bound() <= vs.upper_bound());
     if (ass.is_true(negated ? -next_lit : next_lit)) {
         return true;
     }
-    return view.with_gt(bound, [&](auto it, auto ie, auto get_lit, [[maybe_unused]] auto get_val, auto inc) -> bool {
+    // Note: The bound can be smaller than the value of the literal in the view.
+    auto start = negated ? -value - 1 : value;
+    return view.with_gt(start, [&](auto it, auto ie, auto get_lit, [[maybe_unused]] auto get_val, auto inc) -> bool {
         auto reason_lit = lit;
         for (; it != ie; inc(it)) {
             auto succ_lit = get_lit(it);
@@ -815,7 +819,8 @@ auto Solver::decide(Clingo::Assignment const &assign, lit_t fallback) -> lit_t {
 void Solver::check_full(AbstractClauseCreator &cc, bool check_solution) {
     auto split = [&](VarState &vs) -> bool {
         if (!vs.is_assigned()) {
-            auto value = midpoint(vs.lower_bound(), vs.upper_bound());
+            auto const &dom = vs.domain();
+            auto value = dom.value(midpoint(dom.position(vs.lower_bound()), dom.position(vs.upper_bound())));
             static_cast<void>(get_literal(cc, vs, value));
             return true;
         }
@@ -896,6 +901,25 @@ auto Solver::restrict_bounds(AbstractClauseCreator &cc, VarState &vs, val_t lowe
     return restrict(View<false>{vs}, upper) &&restrict(View<true>{vs}, -lower);
 }
 
+auto Solver::restrict_domain(AbstractClauseCreator &cc, VarState &vs, IntervalSet<val_t> values) -> bool {
+    // Note: Pending facts are order literals, too.
+    if (!propagate_facts(cc)) {
+        return false;
+    }
+    values.intersect(vs.domain().intervals(vs.lower_bound(), vs.upper_bound()));
+    if (values.empty()) {
+        return cc.add_clause(std::to_array({-TRUE_LIT}));
+    }
+    if (!restrict_bounds(cc, vs, values.begin()->first, values.rbegin()->second - 1) || !propagate_facts(cc)) {
+        return false;
+    }
+    if (vs.has_literals()) {
+        return add_dom_(cc, TRUE_LIT, vs, values);
+    }
+    vs.set_domain(Domain{values});
+    return true;
+}
+
 auto Solver::propagate_facts(AbstractClauseCreator &cc) -> bool {
     return factmap_.empty() || update_domain_(cc, TRUE_LIT);
 }
@@ -925,6 +949,11 @@ auto Solver::add_dom(AbstractClauseCreator &cc, lit_t lit, var_t var, IntervalSe
         return cc.add_clause(std::to_array({-lit}));
     }
     auto &vs = var_state(var);
+    return lit == TRUE_LIT ? restrict_domain(cc, vs, domain) : add_dom_(cc, lit, vs, domain);
+}
+
+auto Solver::add_dom_(AbstractClauseCreator &cc, lit_t lit, VarState &vs, IntervalSet<val_t> const &domain) -> bool {
+    auto ass = cc.assignment();
 
     // Traverse the intervals of a view in descending order. If the view is
     // smaller than the values in one interval, then it must not exceed the
@@ -1032,11 +1061,15 @@ void Solver::check_state_() {
     // check that each order literal has the right entry
     size_t num_literals = 0;
     for (auto const &vs : var2vs_) {
+        for (auto bound : {vs.lower_bound(), vs.upper_bound()}) {
+            require(vs.domain().floor(bound) == bound, "bound is not in the domain");
+        }
         vs.with([&](auto ib, auto ie, auto get_lit, auto get_val, auto inc) -> void {
             for (auto it = ib; it != ie; inc(it)) {
                 auto lit = get_lit(it);
                 auto value = get_val(it);
                 auto const &olit = litmap_at_(lit);
+                require(vs.domain().floor(value) == value, "value of order literal is not in the domain");
                 require(olit.valid(lit), "order literal without entry");
                 require(olit.var() == vs.var() && olit.value() == value, "invalid order literal");
                 require(olit.prev() == vs.lit_prev(value), "invalid preceding order literal");
