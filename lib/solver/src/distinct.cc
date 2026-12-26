@@ -281,11 +281,7 @@ class DistinctConstraintState final : public AbstractConstraintState {
             return -TRUE_LIT;
         }
         auto lit = cc.add_literal();
-        if (!cc.add_clause(std::to_array({-a, -b, lit})) || !cc.add_clause(std::to_array({a, -lit})) ||
-            !cc.add_clause(std::to_array({b, -lit}))) {
-            return std::nullopt;
-        }
-        return lit;
+        return solver.add_value(cc, lit, var, value) ? std::optional{lit} : std::nullopt;
     }
 
     //! Introduce a variable and make it equal to the term.
