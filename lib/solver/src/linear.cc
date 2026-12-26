@@ -446,14 +446,21 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
     }
 
     //! Check if the sum of weights is in the range supported by clasp.
+    //!
+    //! Note: If all weights are equal, clasp divides the sum by the weight
+    //! rounding up. The intermediate result can overflow. Hence, there has to
+    //! be room for one more weight.
     auto weights_fit_(Solver &solver, sum_t slack) const -> bool {
         constexpr sum_t max = std::numeric_limits<val_t>::max();
         sum_t sum = 0;
+        sum_t largest = 0;
         visit_ranges_(solver, slack, [&](auto view, sum_t co, sum_t end) -> void {
-            visit_weights_(view, co, end, slack,
-                           [&](val_t, sum_t weight) -> void { sum = std::min(max, sum + weight); });
+            visit_weights_(view, co, end, slack, [&](val_t, sum_t weight) -> void {
+                sum = std::min(max, sum + weight);
+                largest = std::max(largest, weight);
+            });
         });
-        return slack < max && sum < max;
+        return slack < max && sum + largest < max;
     }
 
     //! Translate the constraint to a weight constraint.

@@ -31,7 +31,7 @@
 - improve translation of `&disjoint` constraints with two elements
 - fix number of constraints in statistics when solving multiple times with an objective
 - fix quadratic setup time for programs with many constraints that are facts
-- fix objectives and translated constraints with large values
+- fix objectives and translated constraints with large values or coefficients
 - fix objectives being translated despite `--translate-opt=0` if their variables are fixed
 - fix nonlinear constraints (`&nsum`) that are not facts or have negative linear coefficients
 - fix an assertion failure with `--order-heuristic=max-chain`

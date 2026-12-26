@@ -987,6 +987,14 @@ TEST_CASE_METHOD(Fixture, "domains with gaps", "[solving]") {
         REQUIRE(solve("&dom{0..2}=x. &sum{x} != 0. &sum{x} != 2.") == S({"x=1"}));
         REQUIRE(solve("&dom{0..1}=x. &sum{x} != 0. &sum{x} != 1.") == S({}));
     }
+    SECTION("large values") {
+        // Note: Clasp cannot handle weight constraints with such large weights.
+        REQUIRE(solve("&dom{0;1000000000}=x. &dom{5;1000000000}=y. &sum{x; -1*y} != 0.") ==
+                S({"x=0 y=1000000000", "x=0 y=5", "x=1000000000 y=5"}));
+        REQUIRE(solve("&dom{0..1}=x. &dom{0..1}=y. &sum{1000000000*x; 1000000001*y} <= 800000000.") == S({"x=0 y=0"}));
+        REQUIRE(solve("&dom{0;700000000}=x. &dom{0;700000000}=y. &sum{x;y} <= 700000000.") ==
+                S({"x=0 y=0", "x=0 y=700000000", "x=700000000 y=0"}));
+    }
     SECTION("values") {
         REQUIRE(solve("&dom{0;5;9}=x. a :- &sum{x} = 3. b :- &sum{x} = 5.") == S({"b x=5", "x=0", "x=9"}));
         REQUIRE(solve("&dom{0;5;9}=x. a :- &sum{x} = 0. b :- &sum{2*x} = 18. c :- &sum{x} = 10.") ==
