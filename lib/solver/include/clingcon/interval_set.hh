@@ -25,6 +25,7 @@
 #ifndef CLINGCON_INTERVAL_SET_H
 #define CLINGCON_INTERVAL_SET_H
 
+#include <algorithm>
 #include <map>
 #include <utility>
 
@@ -171,6 +172,22 @@ template <typename T> class IntervalSet {
         for (auto &[x, y] : other) {
             add(x, y);
         }
+    }
+
+    //! Inplace intersection with given interval set.
+    void intersect(IntervalSet const &other) {
+        IntervalSet res;
+        auto it = begin();
+        auto jt = other.begin();
+        while (it != end() && jt != other.end()) {
+            res.add(std::max(it->first, jt->first), std::min(it->second, jt->second));
+            if (it->second < jt->second) {
+                ++it;
+            } else {
+                ++jt;
+            }
+        }
+        map_ = std::move(res.map_);
     }
 
     //! Clear the set.

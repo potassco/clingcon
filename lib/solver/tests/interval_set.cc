@@ -35,7 +35,7 @@ using namespace Clingcon;
 // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers)
 
 TEST_CASE("interval-set", "[util]") { // NOLINT
-    auto equal = [](IntervalSet<int> &a, std::initializer_list<std::pair<const int, int>> b) -> bool {
+    auto equal = [](IntervalSet<int> const &a, std::initializer_list<std::pair<const int, int>> b) -> bool {
         return std::ranges::equal(a, b);
     };
     IntervalSet<int> a;
@@ -84,6 +84,24 @@ TEST_CASE("interval-set", "[util]") { // NOLINT
     REQUIRE(!a.contains(0, 2));
     REQUIRE(!a.contains(1, 3));
     REQUIRE(!a.contains(0, 3));
+
+    // {1, 3, 5, 6}
+    auto intersect = [&a](IntervalSet<int> const &c) -> IntervalSet<int> {
+        auto res = a;
+        res.intersect(c);
+        return res;
+    };
+    IntervalSet<int> c;
+    REQUIRE(intersect(c).empty());
+    c.add(0, 10);
+    REQUIRE(equal(intersect(c), {{1, 2}, {3, 4}, {5, 7}}));
+    c.clear();
+    c.add(2, 3);
+    c.add(4, 5);
+    REQUIRE(intersect(c).empty());
+    c.add(3, 6);
+    c.add(8, 9);
+    REQUIRE(equal(intersect(c), {{3, 4}, {5, 6}}));
 }
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers)

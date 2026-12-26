@@ -1,0 +1,97 @@
+// {{{ MIT License
+//
+// Copyright 2020 Roland Kaminski
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//
+// }}}
+
+#ifndef CLINGCON_DOMAIN_H
+#define CLINGCON_DOMAIN_H
+
+#include <clingcon/interval_set.hh>
+#include <clingcon/types.hh>
+
+#include <memory>
+#include <vector>
+
+//! @file clingcon/domain.hh
+//! This module provides domains of integer variables that can have gaps.
+//!
+//! @author Roland Kaminski
+
+namespace Clingcon {
+
+//! The sequence of values a variable can take.
+//!
+//! A domain numbers its values consecutively. The position of a value in a gap
+//! is the one of the preceding value in the domain. For example, given
+//! `{0, 1, 5}`, the values from 1 to 4 have position 1 because constraints
+//! `x <= 1` and `x <= 4` are equivalent.
+//!
+//! Domains just capture gaps. There are none before the smallest and after the
+//! largest value, which have to be captured by the bounds of the variable. If
+//! there are no gaps at all, then the position of a value is the value itself.
+//!
+//! Domains cannot be changed. Hence, copies share the same data.
+class Domain {
+  public:
+    //! Create a domain without gaps.
+    Domain() = default;
+
+    //! Create a domain with the gaps between the given intervals.
+    explicit Domain(IntervalSet<val_t> const &intervals);
+
+    //! Check if the domain has gaps.
+    [[nodiscard]] auto has_gaps() const -> bool { return ranges_ != nullptr; }
+
+    //! Get the position of the largest value less than or equal to the given
+    //! one.
+    [[nodiscard]] auto position(val_t value) const -> val_t { return has_gaps() ? position_(value) : value; }
+
+    //! Get the value at the given position.
+    [[nodiscard]] auto value(val_t position) const -> val_t { return has_gaps() ? value_(position) : position; }
+
+    //! Get the largest value less than or equal to the given one.
+    [[nodiscard]] auto floor(val_t value) const -> val_t { return has_gaps() ? value_(position_(value)) : value; }
+
+    //! Get the smallest value greater than the given one.
+    [[nodiscard]] auto next(val_t value) const -> val_t {
+        return has_gaps() ? value_(position_(value) + 1) : value + 1;
+    }
+
+    //! Get the intervals with the values between the given bounds.
+    [[nodiscard]] auto intervals(val_t lower, val_t upper) const -> IntervalSet<val_t>;
+
+  private:
+    //! A maximal range of consecutive values.
+    struct Range {
+        val_t value;    //!< the first value in the range
+        val_t position; //!< the position of the first value
+    };
+
+    [[nodiscard]] auto position_(val_t value) const -> val_t;
+    [[nodiscard]] auto value_(val_t position) const -> val_t;
+
+    std::shared_ptr<std::vector<Range> const> ranges_; //!< the ranges if there are gaps
+};
+
+} // namespace Clingcon
+
+#endif // CLINGCON_DOMAIN_H
