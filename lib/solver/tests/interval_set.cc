@@ -28,6 +28,10 @@
 
 #include <algorithm>
 #include <initializer_list>
+#include <iterator>
+#include <optional>
+#include <random>
+#include <set>
 #include <vector>
 
 using namespace Clingcon;
@@ -102,6 +106,51 @@ TEST_CASE("interval-set", "[util]") { // NOLINT
     c.add(3, 6);
     c.add(8, 9);
     REQUIRE(equal(intersect(c), {{3, 4}, {5, 6}}));
+}
+
+TEST_CASE("interval-set operations", "[util]") {
+    std::mt19937 rng{1}; // NOLINT
+    auto rand = [&rng](int a, int b) -> int { return std::uniform_int_distribution<int>{a, b}(rng); };
+    auto values = [](IntervalSet<int> set) -> std::set<int> {
+        std::set<int> res;
+        set.enumerate([&](int value) -> bool { return res.emplace(value).second; });
+        return res;
+    };
+    // intervals must neither overlap nor touch
+    auto valid = [](IntervalSet<int> const &set) -> bool {
+        std::optional<int> last;
+        return std::ranges::all_of(set, [&](auto const &interval) -> bool {
+            auto ret = interval.first < interval.second && (!last.has_value() || *last < interval.first);
+            last = interval.second;
+            return ret;
+        });
+    };
+    for (int run = 0; run != 1000; ++run) {
+        auto make = [&]() -> IntervalSet<int> {
+            IntervalSet<int> set;
+            for (int i = 0, n = rand(0, 5); i != n; ++i) {
+                auto a = rand(0, 20);
+                set.add(a, a + rand(0, 5));
+            }
+            return set;
+        };
+        auto a = make();
+        auto b = make();
+        std::set<int> expected;
+        std::ranges::set_intersection(values(a), values(b), std::inserter(expected, expected.end()));
+        auto c = a;
+        c.intersect(b);
+        REQUIRE(valid(c));
+        REQUIRE(values(c) == expected);
+
+        auto x = rand(0, 25);
+        auto y = x + rand(-1, 10);
+        expected = values(a);
+        std::erase_if(expected, [&](int value) -> bool { return x <= value && value < y; });
+        a.remove(x, y);
+        REQUIRE(valid(a));
+        REQUIRE(values(a) == expected);
+    }
 }
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers)

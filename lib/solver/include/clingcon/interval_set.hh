@@ -26,6 +26,7 @@
 #define CLINGCON_INTERVAL_SET_H
 
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <utility>
 
@@ -174,20 +175,56 @@ template <typename T> class IntervalSet {
         }
     }
 
-    //! Inplace intersection with given interval set.
-    void intersect(IntervalSet const &other) {
-        IntervalSet res;
-        auto it = begin();
-        auto jt = other.begin();
-        while (it != end() && jt != other.end()) {
-            res.add(std::max(it->first, jt->first), std::min(it->second, jt->second));
-            if (it->second < jt->second) {
-                ++it;
-            } else {
-                ++jt;
+    //! Remove an interval from the set.
+    void remove(T const &a, T const &b) {
+        if (!(a < b)) {
+            return;
+        }
+        //     v
+        //     |-------|
+        // |-----|  |-----|
+        //          ^
+        auto it = map_.lower_bound(a);
+        if (it != map_.begin()) {
+            auto prev = std::prev(it);
+            if (a < prev->second) {
+                auto end = std::exchange(prev->second, a);
+                // |-----------|
+                //   |-------|
+                if (b < end) {
+                    map_.emplace_hint(it, b, std::move(end));
+                    return;
+                }
             }
         }
-        map_ = std::move(res.map_);
+        while (it != map_.end() && it->first < b) {
+            //         v
+            // |-------|
+            //      |-----|
+            if (b < it->second) {
+                auto end = std::move(it->second);
+                map_.emplace_hint(map_.erase(it), b, std::move(end));
+                return;
+            }
+            it = map_.erase(it);
+        }
+    }
+
+    //! Inplace intersection with given interval set.
+    //!
+    //! This only touches intervals that are changed. Hence, it is efficient to
+    //! intersect a large set with many small ones.
+    void intersect(IntervalSet const &other) {
+        if (empty() || &other == this) {
+            return;
+        }
+        auto first = begin()->first;
+        auto last = rbegin()->second;
+        for (auto const &[a, b] : other) {
+            remove(first, a);
+            first = std::max(first, b);
+        }
+        remove(first, last);
     }
 
     //! Clear the set.
