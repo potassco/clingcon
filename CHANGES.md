@@ -17,6 +17,7 @@
 - add option `--opt-limit` to configure when to give up on targets when bisecting costs
 - report how many targets are reached, refuted, and given up for each priority when bisecting costs in the statistics (`Targets`)
 - divide sum constraints by the greatest common divisor of their coefficients and round the bound
+- avoid enumerating domains of variables for equalities in bodies (#95)
 - prefer values with small costs for variables in objectives and optionally also follow constraints (`--sign-opt`)
 - select `--enum-mode=user` in the `clingcon` application when optimizing, which often speeds up the search for objectives that are not translated
 - report costs in the statistics as array `Costs` with one value per priority (replaces `Cost`)

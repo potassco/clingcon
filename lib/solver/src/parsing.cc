@@ -991,6 +991,14 @@ template <class TermVec>
             if (!builder.add_clause(std::to_array({-a, -b, literal}))) {
                 return false;
             }
+            // Note: At least one of the inequalities holds. Without the clause,
+            // this is only detected by propagating both of their negations,
+            // which can enumerate the domains of the variables. This is not
+            // necessary for inequalities represented by order literals.
+            auto simple = std::is_same_v<TermVec, CoVarVec> && elems->size() <= 1;
+            if (!simple && !builder.add_clause(std::to_array({a, b}))) {
+                return false;
+            }
         } else {
             a = b = literal;
         }
