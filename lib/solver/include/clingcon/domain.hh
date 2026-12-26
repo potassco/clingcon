@@ -64,6 +64,9 @@ class Domain {
     //! Check if the domain has gaps.
     [[nodiscard]] auto has_gaps() const -> bool { return ranges_ != nullptr; }
 
+    //! Get the number of ranges of consecutive values.
+    [[nodiscard]] auto num_ranges() const -> size_t { return has_gaps() ? ranges_->size() : 1; }
+
     //! Get the position of the largest value less than or equal to the given
     //! one.
     [[nodiscard]] auto position(val_t value) const -> val_t { return has_gaps() ? position_(value) : value; }

@@ -562,6 +562,16 @@ auto Propagator::restrict_domains(AbstractClauseCreator &cc, EqualityVec const &
 
         auto const &[elems, rhs] = equalities[i];
         terms.clear();
+        // Note: Each range is considered at least once. This check avoids copying
+        // large domains.
+        uint64_t effort = 0;
+        for (auto const &co_var : elems) {
+            effort += master.var_state(co_var.second).domain().num_ranges();
+        }
+        if (budgets[i] < effort) {
+            budgets[i] = 0;
+            continue;
+        }
         for (auto [co, var] : elems) {
             terms.emplace_back(co, master.var_state(var).values());
         }
@@ -581,7 +591,9 @@ auto Propagator::restrict_domains(AbstractClauseCreator &cc, EqualityVec const &
             if (!master.restrict_domain(cc, vs, std::move((*domains)[j]))) {
                 return false;
             }
-            for (auto k : occurrences[var]) {
+            auto const &enqueue = occurrences[var];
+            budgets[i] -= std::min<uint64_t>(budgets[i], enqueue.size());
+            for (auto k : enqueue) {
                 if (k != i && budgets[k] > 0 && !enqueued[k]) {
                     enqueued[k] = true;
                     todo.emplace_back(k);

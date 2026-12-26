@@ -111,7 +111,8 @@ class Propagator final : public Clingo::Heuristic {
     //!
     //! This has to be called before adding constraints introducing order
     //! literals. The option for the maximum effort limits how often equalities
-    //! are considered and how precise the domains are.
+    //! are considered and how precise the domains are. The effort includes the
+    //! equalities enqueued if a domain changes.
     [[nodiscard]] auto restrict_domains(AbstractClauseCreator &cc, EqualityVec const &equalities) -> bool;
 
     //! Make the literal true if and only if the variable has the given value.
