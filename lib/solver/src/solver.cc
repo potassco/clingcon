@@ -50,7 +50,9 @@ class Solver::Level {
         if (level_ > 0 && bound.push(level_)) {
             changes.undo.emplace_back(var);
         }
-        changes.changed.emplace_back(var);
+        if (!bound.mark_changed(true)) {
+            changes.changed.emplace_back(var);
+        }
         bound.update(value);
     }
 
@@ -200,7 +202,7 @@ class Solver::Level {
             solver.cycle_detector_.reset(var, upper);
         }
         changes.undo.resize(offset);
-        changes.changed.clear();
+        solver.clear_changed_(changes, upper);
     }
 
     //! The associated decision level.
@@ -738,10 +740,11 @@ auto Solver::check(AbstractClauseCreator &cc, bool check_state) -> bool {
 
         // update the bounds of the constraints and enqueue affected ones
         for (auto *changes : {&upper_changes_, &lower_changes_}) {
+            auto upper = changes == &upper_changes_;
             for (auto var : changes->changed) {
-                lvl.update_constraints_(*this, var, changes == &lower_changes_);
+                lvl.update_constraints_(*this, var, !upper);
             }
-            changes->changed.clear();
+            clear_changed_(*changes, upper);
         }
 
         // propagate affected constraints
@@ -918,6 +921,14 @@ auto Solver::restrict_domain(AbstractClauseCreator &cc, VarState &vs, IntervalSe
     }
     vs.set_domain(Domain{values});
     return true;
+}
+
+void Solver::clear_changed_(BoundChanges &changes, bool upper) {
+    for (auto var : changes.changed) {
+        auto &vs = var_state(var);
+        (upper ? vs.upper() : vs.lower()).mark_changed(false);
+    }
+    changes.changed.clear();
 }
 
 auto Solver::propagate_facts(AbstractClauseCreator &cc) -> bool {

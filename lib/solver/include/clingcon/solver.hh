@@ -200,6 +200,9 @@ class Bound {
     [[nodiscard]] auto top() const -> val_t { return stack_.empty() ? value_ : stack_.front().second; }
     //! Set a new value.
     void update(val_t value) { value_ = value; }
+    //! Mark that constraints have to be informed about the bound and return the
+    //! previous mark.
+    auto mark_changed(bool changed) -> bool { return std::exchange(changed_, changed); }
     //! Store the value to restore it when backtracking from the given level.
     //!
     //! Returns false if there already is a value for the level.
@@ -219,6 +222,7 @@ class Bound {
 
   private:
     val_t value_;                                  //!< the current value
+    bool changed_{false};                          //!< whether constraints have to be informed
     std::vector<std::pair<level_t, val_t>> stack_; //!< values to restore for each level
 };
 
@@ -520,7 +524,7 @@ class Solver {
 
     //! Changes to either the lower or upper bounds of variables.
     struct BoundChanges {
-        std::vector<var_t> changed; //!< variables that changed since the last check call (possibly with duplicates)
+        std::vector<var_t> changed; //!< variables that changed since the last check call
         std::vector<var_t> undo;    //!< variables whose bound has to be restored when backtracking
     };
 
@@ -803,6 +807,9 @@ class Solver {
     //! an inconsistency. Order literals are only checked if there are no pending
     //! facts.
     void check_state_();
+
+    //! Clear the variables with changed bounds and their marks.
+    void clear_changed_(BoundChanges &changes, bool upper);
 
     //! Add clauses ensuring that the variable takes a value in the given
     //! non-empty domain if the literal is true.
