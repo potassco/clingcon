@@ -41,6 +41,13 @@ namespace Clingcon {
 
 namespace {
 
+//! Get the bounds of an auxiliary variable for a conditional term.
+//!
+//! Such a variable is either equal to the given one or zero.
+auto cond_bounds(VarState const &vs) -> std::pair<val_t, val_t> {
+    return {std::min(val_t{0}, vs.lower_bound()), std::max(val_t{0}, vs.upper_bound())};
+}
+
 //! CSP builder to use with the parse_theory function.
 class ConstraintBuilder final : public AbstractConstraintBuilder {
   public:
@@ -503,13 +510,7 @@ auto Propagator::add_variable(Clingo::Symbol const &sym) -> var_t {
 auto Propagator::add_cond_var(var_t var, lit_t lit) -> std::pair<var_t, bool> {
     auto [it, inserted] = aux_map_.try_emplace({var, lit});
     if (inserted) {
-        val_t lo{0};
-        val_t hi{1};
-        if (var != INVALID_VAR) {
-            auto const &vs = master_().var_state(var);
-            lo = std::min(val_t{0}, vs.lower_bound());
-            hi = std::max(val_t{0}, vs.upper_bound());
-        }
+        auto [lo, hi] = var != INVALID_VAR ? cond_bounds(master_().var_state(var)) : std::pair<val_t, val_t>{0, 1};
         ++stats_step_.num_variables;
         it->second = master_().add_variable(lo, hi);
     }
@@ -627,8 +628,8 @@ auto Propagator::restrict_aux_domains(AbstractClauseCreator &cc) -> bool {
             values.add(0, 1);
             it->second = Domain{values};
         }
-        return master.restrict_domain(cc, vs_aux, it->second, std::min(val_t{0}, vs_var.lower_bound()),
-                                      std::max(val_t{0}, vs_var.upper_bound()));
+        auto [lower, upper] = cond_bounds(vs_var);
+        return master.restrict_domain(cc, vs_aux, it->second, lower, upper);
     });
 }
 
@@ -763,8 +764,7 @@ auto Propagator::simplify_(AbstractClauseCreator &cc) -> bool {
             if (var_lit.first != INVALID_VAR) {
                 auto const &vs_var = master.var_state(var_lit.first);
                 auto &vs_aux = master.var_state(aux);
-                auto lower = std::min(val_t{0}, vs_var.lower_bound());
-                auto upper = std::max(val_t{0}, vs_var.upper_bound());
+                auto [lower, upper] = cond_bounds(vs_var);
                 changed = changed || lower > vs_aux.lower_bound() || upper < vs_aux.upper_bound();
                 if (!master.restrict_bounds(cc, vs_aux, lower, upper)) {
                     return std::nullopt;

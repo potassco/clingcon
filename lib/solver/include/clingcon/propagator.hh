@@ -50,10 +50,10 @@ namespace Clingcon {
 
 using UniqueMinimizeConstraint = std::unique_ptr<MinimizeConstraint, Destroy>;
 
-//! A propagator for CSP constraints.
 //! Sums that are equal to the associated values.
 using EqualityVec = std::vector<std::pair<CoVarVec, val_t>>;
 
+//! A propagator for CSP constraints.
 class Propagator final : public Clingo::Heuristic {
   public:
     using Sig = std::pair<std::string, size_t>;
