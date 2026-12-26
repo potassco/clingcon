@@ -530,6 +530,10 @@ class Solver {
 
     //! Changes to either the lower or upper bounds of variables.
     struct BoundChanges {
+        //! Get the bound of a variable the changes refer to.
+        [[nodiscard]] auto bound(VarState &vs) const -> Bound & { return upper ? vs.upper() : vs.lower(); }
+
+        bool upper;                 //!< whether these are changes to upper bounds
         std::vector<var_t> changed; //!< variables that changed since the last check call
         std::vector<var_t> undo;    //!< variables whose bound has to be restored when backtracking
     };
@@ -823,7 +827,7 @@ class Solver {
     void check_state_();
 
     //! Clear the variables with changed bounds and their marks.
-    void clear_changed_(BoundChanges &changes, bool upper);
+    void clear_changed_(BoundChanges &changes);
 
     //! Add clauses ensuring that the variable takes a value in the given
     //! non-empty domain if the literal is true.
@@ -867,9 +871,9 @@ class Solver {
     //! specific integer value.
     std::vector<std::vector<std::pair<val_t, AbstractConstraintState *>>> var_watches_;
     //! Changes to the lower bounds of variables.
-    BoundChanges lower_changes_;
+    BoundChanges lower_changes_{.upper = false, .changed = {}, .undo = {}};
     //! Changes to the upper bounds of variables.
-    BoundChanges upper_changes_;
+    BoundChanges upper_changes_{.upper = true, .changed = {}, .undo = {}};
     //! Set of constraint states to propagate.
     std::vector<AbstractConstraintState *> todo_;
     //! Map from literals to corresponding constraint states.

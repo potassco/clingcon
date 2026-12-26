@@ -46,7 +46,9 @@ class Solver::Level {
     [[nodiscard]] auto level() const -> level_t { return level_; }
 
     //! Update the lower or upper bound of a variable.
-    void update_bound(var_t var, Bound &bound, BoundChanges &changes, val_t value) const {
+    void update_bound(VarState &vs, BoundChanges &changes, val_t value) const {
+        auto var = vs.var();
+        auto &bound = changes.bound(vs);
         if (level_ > 0 && bound.push(level_)) {
             changes.undo.emplace_back(var);
         }
@@ -107,8 +109,8 @@ class Solver::Level {
     //! This includes undoing changed bounds of variables clearing constraints
     //! that where not propagated on the current decision level.
     void undo(Solver &solver) const {
-        undo_bounds_<false>(solver, solver.lower_changes_, undo_lower_offset_);
-        undo_bounds_<true>(solver, solver.upper_changes_, undo_upper_offset_);
+        undo_bounds_(solver, solver.lower_changes_, undo_lower_offset_);
+        undo_bounds_(solver, solver.upper_changes_, undo_upper_offset_);
 
         // inform constraints that maintain a state
         for (auto &[i, cs] : solver.undo_watches_ | std::views::drop(undo_watches_offset_)) {
@@ -195,14 +197,13 @@ class Solver::Level {
 
   private:
     //! Restore the lower or upper bounds of variables.
-    template <bool upper> static void undo_bounds_(Solver &solver, BoundChanges &changes, size_t offset) {
+    static void undo_bounds_(Solver &solver, BoundChanges &changes, size_t offset) {
         for (auto var : changes.undo | std::views::drop(offset)) {
-            auto &vs = solver.var_state(var);
-            (upper ? vs.upper() : vs.lower()).pop();
-            solver.cycle_detector_.reset(var, upper);
+            changes.bound(solver.var_state(var)).pop();
+            solver.cycle_detector_.reset(var, changes.upper);
         }
         changes.undo.resize(offset);
-        solver.clear_changed_(changes, upper);
+        solver.clear_changed_(changes);
     }
 
     //! The associated decision level.
@@ -635,9 +636,9 @@ auto Solver::update_bound_(Level &lvl, AbstractClauseCreator &cc, var_t var, lit
     }
     if (bound < view.upper()) {
         if constexpr (negated) {
-            lvl.update_bound(var, vs.lower(), lower_changes_, -bound);
+            lvl.update_bound(vs, lower_changes_, -bound);
         } else {
-            lvl.update_bound(var, vs.upper(), upper_changes_, bound);
+            lvl.update_bound(vs, upper_changes_, bound);
         }
     }
     assert(vs.lower_bound() <= vs.upper_bound());
@@ -745,11 +746,10 @@ auto Solver::check(AbstractClauseCreator &cc, bool check_state) -> bool {
 
         // update the bounds of the constraints and enqueue affected ones
         for (auto *changes : {&upper_changes_, &lower_changes_}) {
-            auto upper = changes == &upper_changes_;
             for (auto var : changes->changed) {
-                lvl.update_constraints_(*this, var, !upper);
+                lvl.update_constraints_(*this, var, !changes->upper);
             }
-            clear_changed_(*changes, upper);
+            clear_changed_(*changes);
         }
 
         // propagate affected constraints
@@ -928,10 +928,9 @@ auto Solver::restrict_domain(AbstractClauseCreator &cc, VarState &vs, IntervalSe
     return true;
 }
 
-void Solver::clear_changed_(BoundChanges &changes, bool upper) {
+void Solver::clear_changed_(BoundChanges &changes) {
     for (auto var : changes.changed) {
-        auto &vs = var_state(var);
-        (upper ? vs.upper() : vs.lower()).mark_changed(false);
+        changes.bound(var_state(var)).mark_changed(false);
     }
     changes.changed.clear();
 }
