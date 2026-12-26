@@ -931,6 +931,27 @@ void Solver::clear_changed_(BoundChanges &changes, bool upper) {
     changes.changed.clear();
 }
 
+auto Solver::restrict_domain(AbstractClauseCreator &cc, VarState &vs, Domain const &domain, val_t lower, val_t upper)
+    -> bool {
+    if (!propagate_facts(cc)) {
+        return false;
+    }
+    if (vs.has_literals() || (vs.domain().has_gaps() && !(vs.domain() == domain))) {
+        return restrict_domain(cc, vs, domain.intervals(lower, upper));
+    }
+    // the bounds have to be values in the domain
+    lower = domain.next(std::max(lower, vs.lower_bound()) - 1);
+    upper = domain.floor(std::min(upper, vs.upper_bound()));
+    if (lower > upper) {
+        return cc.add_clause(std::to_array({-TRUE_LIT}));
+    }
+    if (!restrict_bounds(cc, vs, lower, upper) || !propagate_facts(cc)) {
+        return false;
+    }
+    vs.set_domain(domain);
+    return true;
+}
+
 auto Solver::propagate_facts(AbstractClauseCreator &cc) -> bool {
     return factmap_.empty() || update_domain_(cc, TRUE_LIT);
 }

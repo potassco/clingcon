@@ -64,6 +64,11 @@ class Domain {
     //! Check if the domain has gaps.
     [[nodiscard]] auto has_gaps() const -> bool { return ranges_ != nullptr; }
 
+    //! Check if two domains have the same gaps.
+    [[nodiscard]] friend auto operator==(Domain const &a, Domain const &b) -> bool {
+        return a.ranges_ == b.ranges_ || (a.has_gaps() && b.has_gaps() && *a.ranges_ == *b.ranges_);
+    }
+
     //! Get the number of ranges of consecutive values.
     [[nodiscard]] auto num_ranges() const -> size_t { return has_gaps() ? ranges_->size() : 1; }
 
@@ -90,6 +95,8 @@ class Domain {
     struct Range {
         val_t value;    //!< the first value in the range
         val_t position; //!< the position of the first value
+
+        [[nodiscard]] friend auto operator==(Range const &a, Range const &b) -> bool = default;
     };
 
     [[nodiscard]] auto position_(val_t value) const -> val_t;

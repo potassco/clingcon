@@ -606,16 +606,29 @@ auto Propagator::restrict_domains(AbstractClauseCreator &cc, EqualityVec const &
 
 auto Propagator::restrict_aux_domains(AbstractClauseCreator &cc) -> bool {
     auto &master = master_();
+    // Note: Pending facts are integrated first because they are order literals.
+    if (!master.propagate_facts(cc)) {
+        return false;
+    }
+    // Note: There can be many auxiliary variables for the same variable. They
+    // share one domain.
+    std::unordered_map<var_t, Domain> domains;
     return std::ranges::all_of(aux_map_, [&](auto const &entry) -> bool {
         auto [var_lit, aux] = entry;
+        auto var = var_lit.first;
         auto &vs_aux = master.var_state(aux);
-        if (var_lit.first == INVALID_VAR || vs_aux.has_literals()) {
+        if (var == INVALID_VAR || vs_aux.has_literals()) {
             return true;
         }
-        auto const &vs_var = master.var_state(var_lit.first);
-        auto values = vs_var.values();
-        values.add(0, 1);
-        return master.restrict_domain(cc, vs_aux, std::move(values));
+        auto const &vs_var = master.var_state(var);
+        auto [it, inserted] = domains.try_emplace(var);
+        if (inserted) {
+            auto values = vs_var.values();
+            values.add(0, 1);
+            it->second = Domain{values};
+        }
+        return master.restrict_domain(cc, vs_aux, it->second, std::min(val_t{0}, vs_var.lower_bound()),
+                                      std::max(val_t{0}, vs_var.upper_bound()));
     });
 }
 

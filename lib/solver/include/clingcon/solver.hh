@@ -645,6 +645,14 @@ class Solver {
     //! are no order literals yet. Otherwise, they are excluded using clauses.
     [[nodiscard]] auto restrict_domain(AbstractClauseCreator &cc, VarState &vs, IntervalSet<val_t> values) -> bool;
 
+    //! Restrict the values of a variable to the ones in the given domain and
+    //! bounds.
+    //!
+    //! If possible, the variable shares the given domain. This should be used
+    //! if the same domain is used for many variables.
+    [[nodiscard]] auto restrict_domain(AbstractClauseCreator &cc, VarState &vs, Domain const &domain, val_t lower,
+                                       val_t upper) -> bool;
+
     //! Integrate pending facts into the bounds of variables without propagating
     //! constraints.
     [[nodiscard]] auto propagate_facts(AbstractClauseCreator &cc) -> bool;
