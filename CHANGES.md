@@ -21,7 +21,7 @@
 - detect cycles of sum constraints that tighten each other's bounds in small steps (`--detect-cycles`, reported as `Cycles` in the statistics)
 - prefer values with small costs for variables in objectives and optionally also follow constraints (`--sign-opt`)
 - select `--enum-mode=user` in the `clingcon` application when optimizing, which often speeds up the search for objectives that are not translated
-- report costs in the statistics as array `Costs` with one value per priority (replaces `Cost`)
+- report costs in the statistics as array `Costs` with one value per priority (replaces `Cost`); calls without solutions keep the previous values
 - translate small objectives by default (`--translate-opt=10000`); their costs are printed as `Optimization` instead of `Cost`
 - warn about mixing `#minimize` with `&minimize` constraints that are not translated
 - warn about `--enum-mode=record`, which can miss solutions and optima

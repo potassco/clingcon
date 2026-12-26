@@ -302,7 +302,8 @@ class ConfigOptScheme {
                       "          <f>: number of targets relative to steps to bisect costs [",
                       DEFAULT_TARGET_FACTOR,
                       "]\n"
-                      "      Note: objectives are only translated with joint");
+                      "      Note: objectives are only translated with joint;\n"
+                      "            levels and bisect must be selected before solving first");
     }
 
   private:
