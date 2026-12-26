@@ -484,6 +484,8 @@ TEST_CASE_METHOD(Fixture, "configuration values", "[clingo]") {
     check("clingcon.max_int", "14", "14");
     check("clingcon.order_heuristic", "max-chain", "max-chain");
     check("clingcon.order_heuristic", "no", "none");
+    check("clingcon.propagate_domains", "0", "0");
+    check("clingcon.propagate_domains", "50", "50");
     check("clingcon.detect_cycles", "0", "0");
     check("clingcon.detect_cycles", "5", "5");
     check("clingcon.sign_opt", "no", "no");

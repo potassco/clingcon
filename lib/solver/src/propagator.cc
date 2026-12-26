@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <array>
+#include <deque>
 #include <functional>
 #include <map>
 #include <numeric>
@@ -34,6 +35,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 namespace Clingcon {
 
@@ -69,7 +71,7 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
 
         if (in_elems.size() == 1) {
             auto [co, var] = in_elems.front();
-            simple_.emplace_back(lit, co, var, rhs, strict);
+            (cc_.assignment().is_true(lit) ? fact_simple_ : simple_).emplace_back(lit, co, var, rhs, strict);
             return true;
         }
 
@@ -98,6 +100,13 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
         }
         return true;
     }
+
+    [[nodiscard]] auto add_value(lit_t lit, var_t var, val_t value) -> bool override {
+        values_.emplace_back(lit, var, value);
+        return true;
+    }
+
+    void add_equality(CoVarVec const &elems, val_t rhs) override { equalities_.emplace_back(elems, rhs); }
 
     [[nodiscard]] auto add_nonlinear(lit_t lit, val_t co_ab, var_t var_a, var_t var_b, val_t co_c, var_t var_c,
                                      val_t rhs, bool strict) -> bool override {
@@ -212,16 +221,23 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
         if (propagator_.config().sign_minimize != SignMinimize::None) {
             prefer_small_costs_();
         }
+        auto add_dom = [this](lit_t lit, var_t var, auto const &elems) -> bool {
+            return propagator_.add_dom(cc_, lit, var, elems);
+        };
+        auto add_simple = [this](auto const &con) -> bool {
+            return propagator_.add_simple(cc_, con.lit, con.co, con.var, con.rhs, con.strict);
+        };
+        // these do not introduce order literals
         return std::ranges::all_of(fact_doms_,
-                                   [this](auto const &dom) -> bool {
-                                       return propagator_.add_dom(cc_, TRUE_LIT, dom.first, dom.second);
-                                   }) &&
+                                   [&](auto const &dom) -> bool { return add_dom(TRUE_LIT, dom.first, dom.second); }) &&
+               std::ranges::all_of(fact_simple_, add_simple) && propagator_.restrict_domains(cc_, equalities_) &&
                propagator_.restrict_aux_domains(cc_) &&
-               std::ranges::all_of(
-                   doms_,
-                   [this](auto const &dom) -> bool { return propagator_.add_dom(cc_, dom.lit, dom.var, dom.elems); }) &&
-               std::ranges::all_of(simple_, [this](auto const &con) -> bool {
-                   return propagator_.add_simple(cc_, con.lit, con.co, con.var, con.rhs, con.strict);
+               // the remaining constraints do
+               std::ranges::all_of(doms_,
+                                   [&](auto const &dom) -> bool { return add_dom(dom.lit, dom.var, dom.elems); }) &&
+               std::ranges::all_of(simple_, add_simple) &&
+               std::ranges::all_of(values_, [this](auto const &val) -> bool {
+                   return propagator_.add_value(cc_, val.lit, val.var, val.value);
                });
     }
 
@@ -244,6 +260,13 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
         var_t var;
         val_t rhs;
         bool strict;
+    };
+
+    //! A literal representing that a variable has a value.
+    struct Value {
+        lit_t lit;
+        var_t var;
+        val_t value;
     };
 
     //! A domain for a variable.
@@ -337,6 +360,9 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
     std::vector<Simple> simple_;
     std::map<var_t, IntervalSet<val_t>> fact_doms_;
     std::vector<Domain> doms_;
+    std::vector<Simple> fact_simple_;
+    std::vector<Value> values_;
+    EqualityVec equalities_;
 };
 
 } // namespace
@@ -502,6 +528,70 @@ auto Propagator::add_dom(AbstractClauseCreator &cc, lit_t lit, var_t var, Interv
     return master_().add_dom(cc, lit, var, domain);
 }
 
+auto Propagator::add_value(AbstractClauseCreator &cc, lit_t lit, var_t var, val_t value) -> bool {
+    return master_().add_value(cc, lit, var, value);
+}
+
+auto Propagator::restrict_domains(AbstractClauseCreator &cc, EqualityVec const &equalities) -> bool {
+    auto &master = master_();
+    if (equalities.empty() || config_.domain_limit() == 0) {
+        return true;
+    }
+    // Note: Pending facts are integrated first because they are order literals.
+    if (!master.propagate_facts(cc)) {
+        return false;
+    }
+
+    std::unordered_map<var_t, std::vector<size_t>> occurrences;
+    for (size_t i = 0; i != equalities.size(); ++i) {
+        for (auto const &co_var : equalities[i].first) {
+            occurrences[co_var.second].emplace_back(i);
+        }
+    }
+
+    // Note: This terminates because considering an equality reduces its budget.
+    std::vector<uint64_t> budgets(equalities.size(), config_.domain_limit());
+    std::vector<bool> enqueued(equalities.size(), true);
+    std::deque<size_t> todo(equalities.size());
+    std::iota(todo.begin(), todo.end(), size_t{0});
+    std::vector<Term> terms;
+    while (!todo.empty()) {
+        auto i = todo.front();
+        todo.pop_front();
+        enqueued[i] = false;
+
+        auto const &[elems, rhs] = equalities[i];
+        terms.clear();
+        for (auto [co, var] : elems) {
+            terms.emplace_back(co, master.var_state(var).values());
+        }
+        auto domains = restrict_sum(terms, rhs, budgets[i]);
+        if (!domains.has_value()) {
+            budgets[i] = 0;
+            continue;
+        }
+        for (size_t j = 0; j != elems.size(); ++j) {
+            auto var = elems[j].second;
+            auto &vs = master.var_state(var);
+            // Note: Variables from previous steps can have order literals. They
+            // are left to the propagation of the constraints.
+            if (std::ranges::equal((*domains)[j], terms[j].second) || vs.has_literals()) {
+                continue;
+            }
+            if (!master.restrict_domain(cc, vs, std::move((*domains)[j]))) {
+                return false;
+            }
+            for (auto k : occurrences[var]) {
+                if (k != i && budgets[k] > 0 && !enqueued[k]) {
+                    enqueued[k] = true;
+                    todo.emplace_back(k);
+                }
+            }
+        }
+    }
+    return true;
+}
+
 auto Propagator::restrict_aux_domains(AbstractClauseCreator &cc) -> bool {
     auto &master = master_();
     return std::ranges::all_of(aux_map_, [&](auto const &entry) -> bool {
@@ -511,7 +601,7 @@ auto Propagator::restrict_aux_domains(AbstractClauseCreator &cc) -> bool {
             return true;
         }
         auto const &vs_var = master.var_state(var_lit.first);
-        auto values = vs_var.domain().intervals(vs_var.lower_bound(), vs_var.upper_bound());
+        auto values = vs_var.values();
         values.add(0, 1);
         return master.restrict_domain(cc, vs_aux, std::move(values));
     });

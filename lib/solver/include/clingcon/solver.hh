@@ -310,6 +310,8 @@ class VarState {
 
     //! Get the domain of the variable.
     [[nodiscard]] auto domain() const -> Domain const & { return domain_; }
+    //! Get the values between the current bounds.
+    [[nodiscard]] auto values() const -> IntervalSet<val_t> { return domain_.intervals(lower_bound(), upper_bound()); }
     //! Set the domain of the variable.
     //!
     //! This is only possible as long as there are no order literals. The bounds
@@ -667,6 +669,10 @@ class Solver {
     //! unnecessary literals.
     [[nodiscard]] auto add_simple(AbstractClauseCreator &cc, lit_t clit, val_t co, var_t var, val_t rhs, bool strict)
         -> bool;
+
+    //! Ensure that the literal is true if and only if the variable has the given
+    //! value.
+    [[nodiscard]] auto add_value(AbstractClauseCreator &cc, lit_t lit, var_t var, val_t value) -> bool;
 
     //! Add the given constraint to the propagation queue and initialize its state.
     auto add_constraint(AbstractConstraint &constraint) -> AbstractConstraintState &;

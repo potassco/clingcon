@@ -47,6 +47,13 @@ class TestBuilder : public Clingcon::AbstractConstraintBuilder {
 
     auto solver_literal(std::optional<lit_t> literal) -> lit_t override { return literal ? 2 : 1; }
 
+    auto add_value(lit_t lit, var_t var, val_t value) -> bool override {
+        oss_ << lit << " <-> " << vars_[var] << " = " << value << ".";
+        return true;
+    }
+
+    void add_equality(CoVarVec const & /*elems*/, val_t /*rhs*/) override {}
+
     auto is_true(lit_t literal) -> bool override { return literal == 1; }
 
     auto value(lit_t literal) -> std::optional<bool> override {
@@ -345,11 +352,8 @@ TEST_CASE_METHOD(Fixture, "parsing sum body") {
                                                    "-3 -> -1*x + -1*y + -1*z <= -1."
                                                    "4 -> -1*x + -1*y + -1*z <= 0."
                                                    "-4 -> 1*x + 1*y + 1*z <= -1.");
-    REQUIRE(parse("a :- &sum { x } = 0.") == "{ -2, 3 }."
-                                             "{ -2, 4 }."
-                                             "{ -3, -4, 2 }."
-                                             "3 <> 1*x <= 0."
-                                             "4 <> -1*x <= 0.");
+    REQUIRE(parse("a :- &sum { x } = 0.") == "2 <-> x = 0.");
+    REQUIRE(parse("a :- &sum { -3*x } = 6.") == "2 <-> x = -2.");
     REQUIRE(parse("a :- &sum { x; y; z } != 0.") == "{ 2, 3 }."
                                                     "{ 2, 4 }."
                                                     "{ -3, -4, -2 }."

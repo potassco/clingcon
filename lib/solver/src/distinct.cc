@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -95,7 +96,7 @@ class DistinctConstraintState final : public AbstractConstraintState {
             if (!constraint_[idx].empty()) {
                 domains[idx].enumerate([&](sum_t value) -> bool {
                     if (counts[value] > 1) {
-                        elem = var_(config, solver, idx, added);
+                        elem = var_(config, solver, idx, domains[idx], added);
                         return false;
                     }
                     return true;
@@ -288,8 +289,8 @@ class DistinctConstraintState final : public AbstractConstraintState {
     }
 
     //! Introduce a variable and make it equal to the term.
-    [[nodiscard]] auto var_(Config const &config, Solver &solver, uint32_t idx, ConstraintVec &added) -> DiffElement {
-        auto [lower, upper] = assigned_[idx];
+    [[nodiscard]] auto var_(Config const &config, Solver &solver, uint32_t idx, IntervalSet<sum_t> const &domain,
+                            ConstraintVec &added) -> DiffElement {
         auto const &elements = constraint_[idx];
 
         assert(!elements.empty());
@@ -298,7 +299,12 @@ class DistinctConstraintState final : public AbstractConstraintState {
             return {elements.fixed(), co, var};
         }
 
-        auto var = solver.add_variable(static_cast<val_t>(lower), static_cast<val_t>(upper));
+        IntervalSet<val_t> values;
+        for (auto [begin, end] : domain) {
+            values.add(static_cast<val_t>(begin), static_cast<val_t>(end));
+        }
+        auto var = solver.add_variable(values.begin()->first, values.rbegin()->second - 1);
+        solver.var_state(var).set_domain(Domain{values});
         CoVarVec sum_elems;
         sum_elems.emplace_back(-1, var);
         sum_elems.insert(sum_elems.end(), elements.begin(), elements.end());
@@ -334,24 +340,16 @@ class DistinctConstraintState final : public AbstractConstraintState {
     }
 
     //! Calculate the domain of a term.
+    //!
+    //! The size of the domain is limited by the estimate.
     auto domain_(Solver &solver, uint32_t idx) -> IntervalSet<sum_t> {
         IntervalSet<sum_t> values;
-        auto lower = assigned_[idx].first;
-
-        values.add(lower, lower + 1);
+        sum_t fixed = constraint_[idx].fixed();
+        values.add(fixed, fixed + 1);
+        auto budget = std::numeric_limits<uint64_t>::max();
         for (auto [co, var] : constraint_[idx]) {
-            IntervalSet<sum_t> current{values};
-            with_view(solver.var_state(var), co, [&](auto view, sum_t co) -> void {
-                for (auto value = view.lower(); value != view.upper();) {
-                    value = view.next(value);
-                    auto add = co * (static_cast<sum_t>(value) - view.lower());
-                    for (auto [l, u] : current) {
-                        values.add(l + add, u + add);
-                    }
-                }
-            });
+            static_cast<void>(add_term(values, {co, solver.var_state(var).values()}, budget));
         }
-
         return values;
     }
 

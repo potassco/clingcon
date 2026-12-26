@@ -987,6 +987,22 @@ TEST_CASE_METHOD(Fixture, "domains with gaps", "[solving]") {
         REQUIRE(solve("&dom{0..2}=x. &sum{x} != 0. &sum{x} != 2.") == S({"x=1"}));
         REQUIRE(solve("&dom{0..1}=x. &sum{x} != 0. &sum{x} != 1.") == S({}));
     }
+    SECTION("values") {
+        REQUIRE(solve("&dom{0;5;9}=x. a :- &sum{x} = 3. b :- &sum{x} = 5.") == S({"b x=5", "x=0", "x=9"}));
+        REQUIRE(solve("&dom{0;5;9}=x. a :- &sum{x} = 0. b :- &sum{2*x} = 18. c :- &sum{x} = 10.") ==
+                S({"a x=0", "b x=9", "x=5"}));
+        REQUIRE(solve("&dom{4}=x. a :- &sum{x} = 4. b :- &sum{x} = 3. c :- &sum{x} != 4.") == S({"a x=4"}));
+        REQUIRE(solve("&dom{0..2}=x. {a}. &sum{x} = 1 :- a. b :- &sum{x} = 1.") ==
+                S({"a b x=1", "b x=1", "x=0", "x=2"}));
+    }
+    SECTION("equalities") {
+        REQUIRE(solve("&dom{0..1}=b. &sum{x} = 457*b.") == S({"b=0 x=0", "b=1 x=457"}));
+        REQUIRE(solve("&dom{0;457}=x. &dom{0;457}=y. &sum{x;y} = z. &sum{z} = v + 1.") ==
+                S({"v=-1 x=0 y=0 z=0", "v=456 x=0 y=457 z=457", "v=456 x=457 y=0 z=457", "v=913 x=457 y=457 z=914"}));
+        REQUIRE(solve("&dom{0;5}=x. &dom{1;6}=y. &sum{x} = y.") == S({}));
+        // tightens bounds step by step until the budget is used
+        REQUIRE(solve("&dom{0..100}=x. &dom{0..100}=y. &sum{x} = y. &sum{2*x} = y + 1.") == S({"x=1 y=1"}));
+    }
     SECTION("several domains") {
         REQUIRE(solve("&dom{0;2;4;6}=x. &dom{1..2;5..9}=x.") == S({"x=2", "x=6"}));
         REQUIRE(solve("&dom{0;2;4}=x. &dom{1;3}=x.") == S({}));

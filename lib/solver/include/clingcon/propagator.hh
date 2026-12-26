@@ -51,6 +51,9 @@ namespace Clingcon {
 using UniqueMinimizeConstraint = std::unique_ptr<MinimizeConstraint, Destroy>;
 
 //! A propagator for CSP constraints.
+//! Sums that are equal to the associated values.
+using EqualityVec = std::vector<std::pair<CoVarVec, val_t>>;
+
 class Propagator final : public Clingo::Heuristic {
   public:
     using Sig = std::pair<std::string, size_t>;
@@ -103,6 +106,16 @@ class Propagator final : public Clingo::Heuristic {
     //! Add a domain for the given variable.
     [[nodiscard]] auto add_dom(AbstractClauseCreator &cc, lit_t lit, var_t var, IntervalSet<val_t> const &domain)
         -> bool;
+
+    //! Restrict the domains of variables using equalities that always hold.
+    //!
+    //! This has to be called before adding constraints introducing order
+    //! literals. The option for the maximum effort limits how often equalities
+    //! are considered and how precise the domains are.
+    [[nodiscard]] auto restrict_domains(AbstractClauseCreator &cc, EqualityVec const &equalities) -> bool;
+
+    //! Make the literal true if and only if the variable has the given value.
+    [[nodiscard]] auto add_value(AbstractClauseCreator &cc, lit_t lit, var_t var, val_t value) -> bool;
 
     //! Restrict the domains of auxiliary variables for conditional terms.
     //!

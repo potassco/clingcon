@@ -29,6 +29,9 @@
 #include <clingcon/types.hh>
 
 #include <memory>
+#include <optional>
+#include <span>
+#include <utility>
 #include <vector>
 
 //! @file clingcon/domain.hh
@@ -91,6 +94,28 @@ class Domain {
 
     std::shared_ptr<std::vector<Range> const> ranges_; //!< the ranges if there are gaps
 };
+
+//! A coefficient together with the values of the variable it is multiplied
+//! with.
+using Term = std::pair<val_t, IntervalSet<val_t>>;
+
+//! Add each possible value of a term to each value in the given set.
+//!
+//! The number of intervals can grow exponentially with the number of terms
+//! added. Hence, the effort in terms of the number of intervals added is
+//! subtracted from the given budget. The function returns false without
+//! changing the values if the budget is too small. All sums must be
+//! representable.
+[[nodiscard]] auto add_term(IntervalSet<sum_t> &values, Term const &term, uint64_t &budget) -> bool;
+
+//! Restrict the values of the terms to those for which their sum can be equal
+//! to the given value.
+//!
+//! The function returns nothing if the budget is too small (see add_term()) or
+//! the sums are too large. The values are exact otherwise. If there is no solution, all of them are
+//! empty.
+[[nodiscard]] auto restrict_sum(std::span<Term const> terms, sum_t rhs, uint64_t &budget)
+    -> std::optional<std::vector<IntervalSet<val_t>>>;
 
 } // namespace Clingcon
 

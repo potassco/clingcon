@@ -116,6 +116,13 @@ class AbstractConstraintBuilder {
     [[nodiscard]] virtual auto add_variable(Clingo::Symbol var) -> var_t = 0;
     //! Add a constraint.
     [[nodiscard]] virtual auto add_constraint(lit_t lit, CoVarVec const &elems, val_t rhs, bool strict) -> bool = 0;
+    //! Make the literal true if and only if the variable has the given value.
+    [[nodiscard]] virtual auto add_value(lit_t lit, var_t var, val_t value) -> bool = 0;
+    //! Inform the builder that the sum is always equal to the given value.
+    //!
+    //! This just provides additional information. The constraints are still
+    //! added.
+    virtual void add_equality(CoVarVec const &elems, val_t rhs) = 0;
     //! Add a non-linear sum constraint.
     [[nodiscard]] virtual auto add_nonlinear(lit_t lit, val_t co_ab, var_t var_a, var_t var_b, val_t co_c, var_t var_c,
                                              val_t rhs, bool strict) -> bool = 0;

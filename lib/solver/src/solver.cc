@@ -906,7 +906,7 @@ auto Solver::restrict_domain(AbstractClauseCreator &cc, VarState &vs, IntervalSe
     if (!propagate_facts(cc)) {
         return false;
     }
-    values.intersect(vs.domain().intervals(vs.lower_bound(), vs.upper_bound()));
+    values.intersect(vs.values());
     if (values.empty()) {
         return cc.add_clause(std::to_array({-TRUE_LIT}));
     }
@@ -1031,6 +1031,25 @@ auto Solver::add_simple(AbstractClauseCreator &cc, lit_t clit, val_t co, var_t v
     }
 
     return true;
+}
+
+auto Solver::add_value(AbstractClauseCreator &cc, lit_t lit, var_t var, val_t value) -> bool {
+    auto &vs = var_state(var);
+    // the value cannot be taken
+    if (value < vs.min_bound() || value > vs.max_bound() || vs.domain().floor(value) != value) {
+        return cc.add_clause(std::to_array({-lit}));
+    }
+    // the literal is an order literal if there are no smaller or larger values
+    if (value == vs.min_bound()) {
+        return add_simple(cc, lit, 1, var, value, true);
+    }
+    if (value == vs.max_bound()) {
+        return add_simple(cc, lit, -1, var, -value, true);
+    }
+    auto less_equal = get_literal(cc, vs, value);
+    auto greater_equal = -get_literal(cc, vs, value - 1);
+    return cc.add_clause(std::to_array({-lit, less_equal})) && cc.add_clause(std::to_array({-lit, greater_equal})) &&
+           cc.add_clause(std::to_array({-less_equal, -greater_equal, lit}));
 }
 
 void Solver::check_state_() {

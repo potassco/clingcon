@@ -963,17 +963,25 @@ template <class TermVec>
         elems = &copy;
     }
 
-    // a value that is excluded by a fact is removed from the domain
     if constexpr (std::is_same_v<TermVec, CoVarVec>) {
+        // equalities that are facts can be used to restrict domains
+        if (op == "=" && builder.is_true(literal) && elems->size() > 1) {
+            builder.add_equality(*elems, rhs);
+        }
+        // a value that is excluded by a fact is removed from the domain
         auto excluded = (op == "!=" && builder.is_true(literal)) || (op == "=" && strict && builder.is_true(-literal));
-        if (excluded && elems->size() == 1) {
-            auto [co, var] = elems->front();
-            assert(rhs % co == 0);
-            auto value = rhs / co;
+        auto simple = elems->size() == 1;
+        auto value = simple ? rhs / elems->front().first : 0;
+        assert(!simple || (op != "=" && op != "!=") || rhs % elems->front().first == 0);
+        if (excluded && simple) {
+            auto var = elems->front().second;
             IntervalSet<val_t> domain;
             domain.add(MIN_VAL, value);
             domain.add(value + 1, MAX_VAL + 1);
             return builder.add_dom(TRUE_LIT, var, domain);
+        }
+        if (op == "=" && strict && simple && !builder.is_true(literal)) {
+            return builder.add_value(literal, elems->front().second, value);
         }
     }
 
@@ -1007,9 +1015,8 @@ template <class TermVec>
             }
             // Note: At least one of the inequalities holds. Without the clause,
             // this is only detected by propagating both of their negations,
-            // which can enumerate the domains of the variables. This is not
-            // necessary for inequalities represented by order literals.
-            auto simple = std::is_same_v<TermVec, CoVarVec> && elems->size() <= 1;
+            // which can enumerate the domains of the variables.
+            auto simple = elems->empty();
             if (!simple && !builder.add_clause(std::to_array({a, b}))) {
                 return false;
             }
