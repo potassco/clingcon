@@ -77,16 +77,7 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
 
         // Note: The negated constraint is rounded correctly, too.
         auto elems = in_elems;
-        val_t divisor = 0;
-        for (auto const &[co, var] : elems) {
-            divisor = std::gcd(divisor, co);
-        }
-        if (divisor > 1) {
-            for (auto &[co, var] : elems) {
-                co /= divisor;
-            }
-            rhs = floordiv(rhs, divisor);
-        }
+        rhs = floordiv(rhs, divide_by_gcd_(elems));
 
         propagator_.add_constraint(SumConstraint::create(lit, rhs, elems, propagator_.config().sort_constraints));
         if (strict) {
@@ -106,7 +97,12 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
         return true;
     }
 
-    void add_equality(CoVarVec const &elems, val_t rhs) override { equalities_.emplace_back(elems, rhs); }
+    void add_equality(CoVarVec const &elems, val_t rhs) override {
+        auto &[divided, value] = equalities_.emplace_back(elems, rhs);
+        auto divisor = divide_by_gcd_(divided);
+        assert(rhs % divisor == 0);
+        value = rhs / divisor;
+    }
 
     [[nodiscard]] auto add_nonlinear(lit_t lit, val_t co_ab, var_t var_a, var_t var_b, val_t co_c, var_t var_c,
                                      val_t rhs, bool strict) -> bool override {
@@ -230,7 +226,10 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
         // these do not introduce order literals
         return std::ranges::all_of(fact_doms_,
                                    [&](auto const &dom) -> bool { return add_dom(TRUE_LIT, dom.first, dom.second); }) &&
-               std::ranges::all_of(fact_simple_, add_simple) && propagator_.restrict_domains(cc_, equalities_) &&
+               std::ranges::all_of(fact_simple_, add_simple) &&
+               // Note: Auxiliary variables can both be part of equalities and
+               // depend on variables whose domains are restricted by them.
+               propagator_.restrict_aux_domains(cc_) && propagator_.restrict_domains(cc_, equalities_) &&
                propagator_.restrict_aux_domains(cc_) &&
                // the remaining constraints do
                std::ranges::all_of(doms_,
@@ -275,6 +274,22 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
         var_t var;
         IntervalSet<val_t> elems;
     };
+
+    //! Divide the coefficients of the elements by their greatest common divisor
+    //! and return it.
+    static auto divide_by_gcd_(CoVarVec &elems) -> val_t {
+        val_t divisor = 0;
+        for (auto const &[co, var] : elems) {
+            divisor = std::gcd(divisor, co);
+        }
+        if (divisor <= 1) {
+            return 1;
+        }
+        for (auto &[co, var] : elems) {
+            co /= divisor;
+        }
+        return divisor;
+    }
 
     //! Combine the objective from previous steps with the added elements.
     void simplify_minimize_() {
