@@ -212,10 +212,8 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
         return propagator_.add_cond_var(var, lit);
     }
 
-    //! Finish parsing by adding all constraints that introduce order literals.
-    //!
-    //! Domains given by facts are added first because values can only be removed
-    //! from the domains of variables without order literals.
+    //! Finish parsing by adding domains and all constraints that can be
+    //! represented by order literals.
     //!
     //! The signs of the literals depend on the objective. Hence, this has to
     //! happen after all elements of the objective have been added.
@@ -224,27 +222,7 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
         if (propagator_.config().sign_minimize != SignMinimize::None) {
             prefer_small_costs_();
         }
-        auto add_dom = [this](lit_t lit, var_t var, auto const &elems) -> bool {
-            return propagator_.add_dom(cc_, lit, var, elems);
-        };
-        auto add_simple = [this](auto const &con) -> bool {
-            return propagator_.add_simple(cc_, con.lit, con.co, con.var, con.rhs, con.strict);
-        };
-        // these do not introduce order literals
-        return std::ranges::all_of(fact_doms_,
-                                   [&](auto const &dom) -> bool { return add_dom(TRUE_LIT, dom.first, dom.second); }) &&
-               std::ranges::all_of(fact_simple_, add_simple) &&
-               // Note: Auxiliary variables can both be part of equalities and
-               // depend on variables whose domains are restricted by them.
-               propagator_.restrict_aux_domains(cc_) && propagator_.restrict_domains(cc_, equalities_) &&
-               propagator_.restrict_aux_domains(cc_) &&
-               // the remaining constraints do
-               std::ranges::all_of(doms_,
-                                   [&](auto const &dom) -> bool { return add_dom(dom.lit, dom.var, dom.elems); }) &&
-               std::ranges::all_of(simple_, add_simple) &&
-               std::ranges::all_of(values_, [this](auto const &val) -> bool {
-                   return propagator_.add_value(cc_, val.lit, val.var, val.value);
-               });
+        return add_facts_() && add_literals_();
     }
 
     //! Prepare the minimize constraint.
@@ -281,6 +259,38 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
         var_t var;
         IntervalSet<val_t> elems;
     };
+
+    //! Restrict the bounds and domains of variables using facts.
+    //!
+    //! This does not introduce order literals. It has to happen first because
+    //! values can only be removed from the domains of variables without them.
+    [[nodiscard]] auto add_facts_() -> bool {
+        // Note: Auxiliary variables can both be part of equalities and depend on
+        // variables whose domains are restricted by them.
+        return std::ranges::all_of(fact_doms_,
+                                   [this](auto const &dom) -> bool {
+                                       return propagator_.add_dom(cc_, TRUE_LIT, dom.first, dom.second);
+                                   }) &&
+               add_simple_(fact_simple_) && propagator_.restrict_aux_domains(cc_) &&
+               propagator_.restrict_domains(cc_, equalities_) && propagator_.restrict_aux_domains(cc_);
+    }
+
+    //! Add the remaining constraints, which introduce order literals.
+    [[nodiscard]] auto add_literals_() -> bool {
+        return std::ranges::all_of(
+                   doms_,
+                   [this](auto const &dom) -> bool { return propagator_.add_dom(cc_, dom.lit, dom.var, dom.elems); }) &&
+               add_simple_(simple_) && std::ranges::all_of(values_, [this](auto const &val) -> bool {
+                   return propagator_.add_value(cc_, val.lit, val.var, val.value);
+               });
+    }
+
+    //! Add the given constraints with one variable.
+    [[nodiscard]] auto add_simple_(std::vector<Simple> const &constraints) -> bool {
+        return std::ranges::all_of(constraints, [this](auto const &con) -> bool {
+            return propagator_.add_simple(cc_, con.lit, con.co, con.var, con.rhs, con.strict);
+        });
+    }
 
     //! Combine the objective from previous steps with the added elements.
     void simplify_minimize_() {
