@@ -128,6 +128,11 @@ TEST_CASE("values of sums", "[domain]") {
         REQUIRE(values(res->back()) == std::set<val_t>{0, 457, 914});
         // the values of x are even, which are too many
         REQUIRE(!restrict({{1, large}, {-2, large}}, 0, 1000).has_value());
+        // sums with different coefficients have few gaps
+        auto range = make_set({{0, 101}});
+        res = restrict({{3, range}, {5, range}, {-1, large}}, 0, 2000);
+        REQUIRE(res.has_value());
+        REQUIRE(std::distance(res->back().begin(), res->back().end()) == 7);
         // the sums are too large
         REQUIRE(!restrict({{MAX_VAL, large}, {MAX_VAL, large}, {MAX_VAL, large}, {MAX_VAL, large}, {1, gap}}, 0, 100)
                      .has_value());

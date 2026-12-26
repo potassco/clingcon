@@ -87,28 +87,44 @@ auto Domain::intervals(val_t lower, val_t upper) const -> IntervalSet<val_t> {
 
 auto add_term(IntervalSet<sum_t> &values, Term const &term, uint64_t &budget) -> bool {
     IntervalSet<sum_t> res;
+    auto charge = [&budget](uint64_t effort) -> bool {
+        auto ret = effort <= budget;
+        budget -= ret ? effort : 0;
+        return ret;
+    };
     auto const &[co, domain] = term;
     auto step = std::abs(static_cast<sum_t>(co));
     for (auto [begin, end] : domain) {
+        // the values step*i + first with 0 <= i < size have to be added
         auto first = std::min(static_cast<sum_t>(co) * begin, static_cast<sum_t>(co) * (end - 1));
         auto size = static_cast<sum_t>(end) - begin;
+        IntervalSet<sum_t> sums;
         for (auto [lower, upper] : values) {
-            // Note: There are no gaps if the interval is at least as large as
-            // the distance between the values added.
-            auto dense = upper - lower >= step;
-            auto effort = dense ? uint64_t{1} : static_cast<uint64_t>(size);
-            if (budget < effort) {
+            if (!charge(1)) {
                 return false;
             }
-            budget -= effort;
-            if (dense) {
+            // Note: There are no gaps if the interval is at least as large as
+            // the distance between the values added.
+            if (upper - lower >= step) {
                 res.add(lower + first, upper + first + (step * (size - 1)));
-                continue;
-            }
-            for (sum_t i = 0; i != size; ++i) {
-                res.add(lower + first + (step * i), upper + first + (step * i));
+            } else {
+                sums.add(lower + first, upper + first);
             }
         }
+        // Note: The number of values considered is doubled in each iteration.
+        // This way, intervals can be merged early.
+        for (sum_t count = 1; count < size && !sums.empty();) {
+            if (!charge(std::distance(sums.begin(), sums.end()))) {
+                return false;
+            }
+            auto next = std::min(count, size - count);
+            auto current = sums;
+            for (auto [lower, upper] : current) {
+                sums.add(lower + (step * next), upper + (step * next));
+            }
+            count += next;
+        }
+        res.extend(sums);
     }
     values = std::move(res);
     return true;
