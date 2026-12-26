@@ -629,7 +629,7 @@ auto Propagator::restrict_aux_domains(AbstractClauseCreator &cc) -> bool {
             it->second = Domain{values};
         }
         auto [lower, upper] = cond_bounds(vs_var);
-        return master.restrict_domain(cc, vs_aux, it->second, lower, upper);
+        return master.share_domain(cc, vs_aux, it->second, lower, upper);
     });
 }
 

@@ -935,7 +935,7 @@ void Solver::clear_changed_(BoundChanges &changes) {
     changes.changed.clear();
 }
 
-auto Solver::restrict_domain(AbstractClauseCreator &cc, VarState &vs, Domain const &domain, val_t lower, val_t upper)
+auto Solver::share_domain(AbstractClauseCreator &cc, VarState &vs, Domain const &domain, val_t lower, val_t upper)
     -> bool {
     if (!propagate_facts(cc)) {
         return false;
