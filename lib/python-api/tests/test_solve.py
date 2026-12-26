@@ -2,7 +2,7 @@ import gc
 
 from clingcon import create_theory
 from clingo.control import Control
-from clingo.core import Library
+from clingo.core import Library, Logger
 from clingo.theory import Theory
 
 
@@ -91,4 +91,36 @@ def test_exception():
     num = solve(False)
     assert num > 0
     assert solve(True) == num
+    gc.collect()
+
+
+def test_warn_record():
+    """
+    Test that there is a warning if enumeration by recording is selected after
+    constraints have been added.
+    """
+    messages = []
+    lib = Library()
+    thy = Theory(lib, create_theory())
+    logger = Logger(lambda msg: messages.append(msg.text))
+    ctl = Control(lib, ["0"], logger=logger)
+    thy.register(ctl)
+    thy.rewrite_string(
+        lib, ctl, "{a}. &dom { 0..3 } = x. &sum { x } >= 2 :- a. #program step. {b}."
+    )
+
+    def solve(part: str) -> None:
+        ctl.ground([(part, [])])
+        thy.prepare(ctl)
+        ctl.solve()
+
+    solve("base")
+    assert not messages
+    ctl.config.solve.enum_mode.value = "record"
+    solve("step")
+    assert len(messages) == 1
+    assert "--enum-mode=record" in messages[0]
+    # there is just one warning
+    solve("other")
+    assert len(messages) == 1
     gc.collect()

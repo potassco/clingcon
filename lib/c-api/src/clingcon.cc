@@ -839,8 +839,10 @@ struct clingcon_theory {
     //! Remove this once the problem is fixed in clasp.
     void warn_record(Clingo::Control &ctl) {
         auto cnf = ctl.config()["solve"];
-        if (!warned_record && ctl.base().theory().size() > 0 && cnf["enum_mode"].value() == "record" &&
-            cnf["models"].value() != "1" && cnf["models"].value() != "-1") {
+        // Note: Theory atoms are not available in later steps.
+        has_atoms = has_atoms || ctl.base().theory().size() > 0;
+        if (!warned_record && has_atoms && cnf["enum_mode"].value() == "record" && cnf["models"].value() != "1" &&
+            cnf["models"].value() != "-1") {
             ctl.logger().log(Clingo::MessageCode::warn, "solutions and optima might be missed with --enum-mode=record");
             warned_record = true;
         }
@@ -990,6 +992,7 @@ struct clingcon_theory {
     bool shift_constraints{true};
     bool initialized{false};
     bool warned_record{false};
+    bool has_atoms{false};
     bool has_objective{false};
     bool is_application{false};
     bool control_enumeration{false};
