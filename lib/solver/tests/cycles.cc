@@ -97,13 +97,29 @@ TEST_CASE("cycles", "[solving]") {
             REQUIRE(res.literals < 1000);
         }
     }
-    SECTION("no conflict") {
-        // bounds stop changing
-        auto res = solve("&dom{ 0..1000 } = x. &dom{ 0..1000 } = y. &sum{ 2*x } <= y. &sum{ y } <= x.", 1);
-        REQUIRE(res.satisfiable);
-        REQUIRE(res.cycles == 0);
-        // the cycle is satisfiable
-        res = solve("&dom{ 0..10 } = x. &dom{ 5..100 } = y. &sum{ x } <= y. &sum{ y } <= x.", 1);
+    SECTION("bounds") {
+        // Note: Without tightening bounds using the cycle, a lot of literals
+        // have to be introduced.
+        for (auto const &str : {
+                 // implies x >= 1000000
+                 std::string{"{ a }. &sum{ x } >= 0. &sum{ 100000*x } >= 99999*y + 1000000 :- not a. "
+                             "&sum{ y } >= x :- not a."},
+                 // implies x + w >= 1000000 where w is not on the cycle
+                 std::string{"{ a }. &sum{ x } >= 0. &dom{ 0..5 } = w. "
+                             "&sum{ 100000*x; w } >= 99999*y + 1000000 :- not a. &sum{ y } >= x :- not a."},
+                 // implies x <= 0
+                 std::string{"{ a }. &dom{ 0..1000000 } = x. &dom{ 0..1000000 } = y. "
+                             "&sum{ 1000*x } <= 999*y :- not a. &sum{ y } <= x :- not a."},
+             }) {
+            CAPTURE(str);
+            auto res = solve(str);
+            REQUIRE(res.satisfiable);
+            REQUIRE(res.cycles >= 1);
+            REQUIRE(res.literals < 1000);
+        }
+    }
+    SECTION("nothing to propagate") {
+        auto res = solve("&dom{ 0..10 } = x. &dom{ 5..100 } = y. &sum{ x } <= y. &sum{ y } <= x.", 1);
         REQUIRE(res.satisfiable);
         REQUIRE(res.cycles == 0);
     }
@@ -116,6 +132,10 @@ TEST_CASE_METHOD(Fixture, "cycles keep solutions", "[solving]") {
             S({"x=0 y=0", "x=1 y=0", "x=1 y=1"}));
     REQUIRE(Fixture::solve("&sum{ x } <= y - 1. &sum{ y } <= z - 1. a :- &sum{ z } >= x.", 0, 2) ==
             S({"a x=0 y=1 z=2"}));
+    // the cycles are satisfiable
+    REQUIRE(Fixture::solve("{ a }. &sum{ 2*x } >= y + 2 :- a. &sum{ y } >= x :- a.", 0, 3) ==
+            S({"a x=2 y=2", "a x=3 y=3", "x=0 y=0", "x=0 y=1", "x=0 y=2", "x=0 y=3", "x=1 y=0", "x=1 y=1", "x=1 y=2",
+               "x=1 y=3", "x=2 y=0", "x=2 y=1", "x=2 y=2", "x=2 y=3", "x=3 y=0", "x=3 y=1", "x=3 y=2", "x=3 y=3"}));
     // the bounds of the objective are not part of cycles
     REQUIRE(Fixture::solve("&sum{ x } <= 2*y - 1. &sum{ y } <= x. &minimize{ x }.", -2, 4) == S({"x=1 y=1"}));
     REQUIRE(Fixture::solve("&sum{ x } <= 2*y - 1. &sum{ y } <= x. &maximize{ x }.", -2, 4) ==

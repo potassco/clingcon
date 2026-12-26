@@ -42,7 +42,8 @@
 //!
 //! Adding up the constraints on such a cycle cancels the variables that connect
 //! them. In the example, this gives `0 <= -3`. If the resulting constraint is
-//! violated by the current bounds, then there is a conflict.
+//! violated by the current bounds, then there is a conflict. Otherwise, it can
+//! be used to tighten bounds right away instead of in many small steps.
 //!
 //! @author Roland Kaminski
 

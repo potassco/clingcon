@@ -29,6 +29,7 @@
 #include <array>
 #include <functional>
 #include <map>
+#include <optional>
 #include <stdexcept>
 
 namespace Clingcon {
@@ -81,10 +82,15 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     [[nodiscard]] auto propagate_(Solver &solver, AbstractClauseCreator &cc, E const &elements, S const &slack,
                                   F explain) -> bool {
         for (auto [co, var] : elements) {
-            if (!with_view(solver.var_state(var), co, [&, var = var](auto view, auto co) -> bool {
-                    return propagate_(solver, cc, elements, slack, explain, var, view, co);
-                })) {
+            auto tightened = propagate_bound_(solver, cc, elements, slack, explain, var, co);
+            if (!tightened.has_value()) {
                 return false;
+            }
+            // Note: Minimize constraints are excluded because their bounds change.
+            if constexpr (!tagged) {
+                if (*tightened && !check_cycle_(solver, cc, var, co > 0)) {
+                    return false;
+                }
             }
         }
         return true;
@@ -109,15 +115,28 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     T &constraint_; // NOLINT
 
   private:
+    //! Propagate the upper bound of the given element.
+    //!
+    //! Returns whether the bound has been tightened or nothing if propagation
+    //! fails.
+    template <class E, class S, class F, class C>
+    [[nodiscard]] static auto propagate_bound_(Solver &solver, AbstractClauseCreator &cc, E const &elements,
+                                               S const &slack, F &explain, var_t var, C co) -> std::optional<bool> {
+        return with_view(solver.var_state(var), co, [&](auto view, auto co) -> std::optional<bool> {
+            return propagate_bound_(solver, cc, elements, slack, explain, var, view, co);
+        });
+    }
+
     //! Propagate the upper bound of the given view.
     template <class E, class S, class F, class V, class C>
-    [[nodiscard]] auto propagate_(Solver &solver, AbstractClauseCreator &cc, E const &elements, S const &slack,
-                                  F &explain, var_t var, V view, C co) -> bool {
+    [[nodiscard]] static auto propagate_bound_(Solver &solver, AbstractClauseCreator &cc, E const &elements,
+                                               S const &slack, F &explain, var_t var, V view, C co)
+        -> std::optional<bool> {
         auto ass = cc.assignment();
 
         // no value violates the constraint
         if (fits(co, static_cast<sum_t>(view.upper()) - view.lower(), slack)) {
-            return true;
+            return false;
         }
 
         // calculate the first value that violates the constraint
@@ -127,7 +146,7 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
 
         // the literal has already been propagated
         if (view.has_literal(bound) && ass.is_true(view.get_literal(solver, cc, bound))) {
-            return true;
+            return false;
         }
 
         // build the reason
@@ -136,7 +155,7 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         auto violated = slack;
         add_multiple(violated, co, -delta);
         if (!add_reason_(solver, cc, elements, std::move(violated), reason, var)) {
-            return false;
+            return std::nullopt;
         }
 
         // append the consequence
@@ -145,49 +164,53 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
 
         // propagate the clause
         if (!add_clause_(cc, reason)) {
-            return false;
+            return std::nullopt;
         }
 
         // Literals might not be propagated on level 0.
         assert(ass.is_true(lit) || ass.decision_level() == 0);
-
-        // Note: Minimize constraints are excluded because their bounds change.
-        if constexpr (!tagged) {
-            auto limit = solver.config().cycle_limit();
-            return limit == 0 || !solver.cycle_detector().record(var, !V::negated, constraint_, limit) ||
-                   check_cycle_(solver, cc, var, !V::negated);
-        } else {
-            return true;
-        }
+        return true;
     }
 
-    //! Look for a cycle of constraints that keep tightening the given bound.
+    //! Record that the constraint tightened the given bound and check if there
+    //! is a cycle of constraints that keep tightening it.
     //!
-    //! Returns false if there is a cycle whose constraints cannot be satisfied
-    //! given the current bounds.
-    [[nodiscard]] static auto check_cycle_(Solver &solver, AbstractClauseCreator &cc, var_t var, bool upper) -> bool {
+    //! In this case, the sum of the constraints on the cycle is propagated.
+    //! Returns false if propagation fails.
+    [[nodiscard]] auto check_cycle_(Solver &solver, AbstractClauseCreator &cc, var_t var, bool upper) -> bool {
         auto ass = cc.assignment();
+        auto limit = solver.config().cycle_limit();
         auto cycle = Cycle{};
-        if (!solver.cycle_detector().find(ass, var, upper, cycle)) {
+        if (limit == 0 || !solver.cycle_detector().record(var, upper, constraint_, limit) ||
+            !solver.cycle_detector().find(ass, var, upper, cycle)) {
             return true;
         }
-        auto slack = cycle.rhs - calculate_bounds(solver, cycle.elements).first;
-        if (slack >= 0) {
-            return true;
-        }
-        ++solver.statistics().cycles;
-        auto &reason = solver.temp_reason();
-        if (!add_reason_(solver, cc, cycle.elements, slack, reason)) {
-            return false;
-        }
-        for (auto const *constraint : cycle.constraints) {
-            if (!ass.is_fixed(constraint->literal())) {
-                reason.emplace_back(-constraint->literal());
+        auto explain = [&](std::vector<lit_t> &reason) -> void {
+            for (auto const *constraint : cycle.constraints) {
+                if (!ass.is_fixed(constraint->literal())) {
+                    reason.emplace_back(-constraint->literal());
+                }
             }
+        };
+        auto slack = cycle.rhs - calculate_bounds(solver, cycle.elements).first;
+        if (slack < 0) {
+            ++solver.statistics().cycles;
+            auto &reason = solver.temp_reason();
+            explain(reason);
+            // Note: During initialization, clauses are added later. Propagating
+            // stops tightening bounds right away.
+            return add_reason_(solver, cc, cycle.elements, slack, reason) && add_clause_(cc, reason) && cc.propagate();
         }
-        // Note: During initialization, clauses are added later. Propagating
-        // stops tightening bounds right away.
-        return add_clause_(cc, reason) && cc.propagate();
+        auto found = false;
+        for (auto [co, var] : cycle.elements) {
+            auto tightened = propagate_bound_(solver, cc, cycle.elements, slack, explain, var, co);
+            if (!tightened.has_value()) {
+                return false;
+            }
+            found = found || *tightened;
+        }
+        solver.statistics().cycles += found ? 1 : 0;
+        return true;
     }
 
     //! Add the reason literal for the given variable unless it is fixed.

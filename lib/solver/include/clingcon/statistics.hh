@@ -87,7 +87,7 @@ struct SolverStatistics {
     uint64_t refined_reason{0};
     uint64_t introduced_reason{0};
     uint64_t literals{0};
-    uint64_t cycles{0}; //!< number of conflicts due to cycles of constraints
+    uint64_t cycles{0}; //!< number of conflicts and tightened bounds due to cycles of constraints
 };
 
 //! Statistics about the targets to bisect costs on a level.
