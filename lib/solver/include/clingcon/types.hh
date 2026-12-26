@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -239,6 +240,17 @@ template <typename Int> auto safe_inv(Int a) -> Int {
         throw std::overflow_error("integer overflow");
     }
     return -a;
+}
+
+//! Get the greatest common divisor of the coefficients of the given elements.
+//!
+//! The function returns zero if there are no elements.
+template <class Elements> [[nodiscard]] auto gcd_coefficients(Elements const &elements) -> val_t {
+    val_t divisor = 0;
+    for (auto const &element : elements) {
+        divisor = std::gcd(divisor, element.first);
+    }
+    return divisor;
 }
 
 } // namespace Clingcon

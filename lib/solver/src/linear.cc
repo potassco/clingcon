@@ -30,7 +30,6 @@
 #include <cmath>
 #include <functional>
 #include <map>
-#include <numeric>
 #include <optional>
 #include <stdexcept>
 
@@ -872,10 +871,7 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
 } // namespace
 
 auto divide_by_gcd(CoVarVec &elems) -> val_t {
-    val_t divisor = 0;
-    for (auto const &[co, var] : elems) {
-        divisor = std::gcd(divisor, co);
-    }
+    auto divisor = gcd_coefficients(elems);
     if (divisor <= 1) {
         return 1;
     }

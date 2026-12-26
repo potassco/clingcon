@@ -565,7 +565,7 @@ auto Propagator::restrict_domains(AbstractClauseCreator &cc, EqualityVec const &
     std::vector<bool> enqueued(equalities.size(), true);
     std::deque<size_t> todo(equalities.size());
     std::iota(todo.begin(), todo.end(), size_t{0});
-    std::vector<Term> terms;
+    std::vector<ValueTerm> terms;
     while (!todo.empty()) {
         auto i = todo.front();
         todo.pop_front();
@@ -596,7 +596,7 @@ auto Propagator::restrict_domains(AbstractClauseCreator &cc, EqualityVec const &
             auto &vs = master.var_state(var);
             // Note: Variables from previous steps can have order literals. They
             // are left to the propagation of the constraints.
-            if (std::ranges::equal((*domains)[j], terms[j].second) || vs.has_literals()) {
+            if (std::ranges::equal((*domains)[j], terms[j].values) || vs.has_literals()) {
                 continue;
             }
             if (!master.restrict_domain(cc, vs, std::move((*domains)[j]))) {

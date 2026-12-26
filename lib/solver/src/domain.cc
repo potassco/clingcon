@@ -85,7 +85,7 @@ auto Domain::intervals(val_t lower, val_t upper) const -> IntervalSet<val_t> {
     return res;
 }
 
-auto add_term(IntervalSet<sum_t> &values, Term const &term, uint64_t &budget) -> bool {
+auto add_term(IntervalSet<sum_t> &values, ValueTerm const &term, uint64_t &budget) -> bool {
     IntervalSet<sum_t> res;
     auto charge = [&budget](uint64_t effort) -> bool {
         auto ret = effort <= budget;
@@ -130,7 +130,7 @@ auto add_term(IntervalSet<sum_t> &values, Term const &term, uint64_t &budget) ->
     return true;
 }
 
-auto restrict_sum(std::span<Term const> terms, sum_t rhs, uint64_t &budget)
+auto restrict_sum(std::span<ValueTerm const> terms, sum_t rhs, uint64_t &budget)
     -> std::optional<std::vector<IntervalSet<val_t>>> {
     // make sure that sums are representable
     auto range = (std::numeric_limits<sum_t>::max() / 2) - std::abs(rhs);

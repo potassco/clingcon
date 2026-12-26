@@ -564,7 +564,8 @@ class ConfigDomains {
     static auto desc() {
         return format("Restrict domains using equalities that are facts [", DEFAULT_DOMAIN_LIMIT,
                       "]\n"
-                      "      <n>: maximum number of intervals computed per equality (0 to disable)");
+                      "      <n>: maximum number of intervals computed per equality (0 to disable)\n"
+                      "      Note: The limit also applies to partial sums introduced by --split-sums");
     }
 
   private:

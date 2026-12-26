@@ -35,7 +35,8 @@
 #include <vector>
 
 //! @file clingcon/domain.hh
-//! This module provides domains of integer variables that can have gaps.
+//! This module provides domains of integer variables that can have gaps and
+//! functions to calculate the values of sums over such variables.
 //!
 //! @author Roland Kaminski
 
@@ -107,7 +108,10 @@ class Domain {
 
 //! A coefficient together with the values of the variable it is multiplied
 //! with.
-using Term = std::pair<val_t, IntervalSet<val_t>>;
+struct ValueTerm {
+    val_t co;
+    IntervalSet<val_t> values;
+};
 
 //! Add each possible value of a term to each value in the given set.
 //!
@@ -116,7 +120,7 @@ using Term = std::pair<val_t, IntervalSet<val_t>>;
 //! subtracted from the given budget. The function returns false without
 //! changing the values if the budget is too small. All sums must be
 //! representable.
-[[nodiscard]] auto add_term(IntervalSet<sum_t> &values, Term const &term, uint64_t &budget) -> bool;
+[[nodiscard]] auto add_term(IntervalSet<sum_t> &values, ValueTerm const &term, uint64_t &budget) -> bool;
 
 //! Restrict the values of the terms to those for which their sum can be equal
 //! to the given value.
@@ -124,7 +128,7 @@ using Term = std::pair<val_t, IntervalSet<val_t>>;
 //! The function returns nothing if the budget is too small (see add_term()) or
 //! the sums are too large. The values are exact otherwise. If there is no solution, all of them are
 //! empty.
-[[nodiscard]] auto restrict_sum(std::span<Term const> terms, sum_t rhs, uint64_t &budget)
+[[nodiscard]] auto restrict_sum(std::span<ValueTerm const> terms, sum_t rhs, uint64_t &budget)
     -> std::optional<std::vector<IntervalSet<val_t>>>;
 
 } // namespace Clingcon

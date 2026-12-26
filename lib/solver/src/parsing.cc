@@ -970,18 +970,18 @@ template <class TermVec>
         }
         // a value that is excluded by a fact is removed from the domain
         auto excluded = (op == "!=" && builder.is_true(literal)) || (op == "=" && strict && builder.is_true(-literal));
-        auto simple = elems->size() == 1;
-        auto value = simple ? rhs / elems->front().first : 0;
-        assert(!simple || (op != "=" && op != "!=") || rhs % elems->front().first == 0);
-        if (excluded && simple) {
-            auto var = elems->front().second;
+        auto defined = op == "=" && strict && !builder.is_true(literal);
+        if ((excluded || defined) && elems->size() == 1) {
+            auto [co, var] = elems->front();
+            assert(rhs % co == 0);
+            auto value = rhs / co;
+            if (defined && !excluded) {
+                return builder.add_value(literal, var, value);
+            }
             IntervalSet<val_t> domain;
             domain.add(MIN_VAL, value);
             domain.add(value + 1, MAX_VAL + 1);
             return builder.add_dom(TRUE_LIT, var, domain);
-        }
-        if (op == "=" && strict && simple && !builder.is_true(literal)) {
-            return builder.add_value(literal, elems->front().second, value);
         }
     }
 
@@ -1016,8 +1016,7 @@ template <class TermVec>
             // Note: At least one of the inequalities holds. Without the clause,
             // this is only detected by propagating both of their negations,
             // which can enumerate the domains of the variables.
-            auto simple = elems->empty();
-            if (!simple && !builder.add_clause(std::to_array({a, b}))) {
+            if (!elems->empty() && !builder.add_clause(std::to_array({a, b}))) {
                 return false;
             }
         } else {
@@ -1084,10 +1083,7 @@ template <class TermVec>
 // Check if equality can hold given the greatest common divisor of the
 // coefficients.
 template <class TermVec> [[nodiscard]] auto is_divisible(TermVec const &elements, val_t rhs) -> bool {
-    val_t divisor = 0;
-    for (auto const &element : elements) {
-        divisor = std::gcd(divisor, element.first);
-    }
+    auto divisor = gcd_coefficients(elements);
     return divisor == 0 || rhs % divisor == 0;
 }
 

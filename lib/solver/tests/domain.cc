@@ -112,7 +112,7 @@ TEST_CASE("domain", "[domain]") {
 TEST_CASE("values of sums", "[domain]") {
     constexpr uint64_t unlimited = std::numeric_limits<uint64_t>::max();
     SECTION("examples") {
-        auto restrict = [](std::vector<Term> const &terms, sum_t rhs, uint64_t budget) {
+        auto restrict = [](std::vector<ValueTerm> const &terms, sum_t rhs, uint64_t budget) {
             return restrict_sum(terms, rhs, budget);
         };
         auto zero_one = make_set({{0, 2}});
@@ -145,7 +145,7 @@ TEST_CASE("values of sums", "[domain]") {
         std::mt19937 rng{1}; // NOLINT
         auto rand = [&rng](val_t a, val_t b) -> val_t { return std::uniform_int_distribution<val_t>{a, b}(rng); };
         for (int run = 0; run != 500; ++run) {
-            std::vector<Term> terms;
+            std::vector<ValueTerm> terms;
             for (int i = 0, n = rand(1, 3); i != n; ++i) {
                 auto co = rand(1, 5) * (rand(0, 1) == 0 ? -1 : 1);
                 IntervalSet<val_t> set;
