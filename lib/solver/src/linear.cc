@@ -84,15 +84,19 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     [[nodiscard]] auto propagate_(Solver &solver, AbstractClauseCreator &cc, E const &elements, S const &slack,
                                   F explain) -> bool {
         for (auto [co, var] : elements) {
-            auto tightened = propagate_bound_(solver, cc, elements, slack, explain, var, co);
-            if (!tightened.has_value()) {
+            // Note: This is performance critical. The result is handled in the
+            // lambda to dispatch over the views just once.
+            if (!with_view(solver.var_state(var), co, [&, var = var](auto view, auto co) -> bool {
+                    auto tightened = propagate_bound_(solver, cc, elements, slack, explain, var, view, co);
+                    // Note: Minimize constraints are excluded because their bounds change.
+                    if constexpr (!tagged) {
+                        if (tightened.has_value() && *tightened) [[unlikely]] {
+                            return check_cycle_(solver, cc, var, !view.negated);
+                        }
+                    }
+                    return tightened.has_value();
+                })) {
                 return false;
-            }
-            // Note: Minimize constraints are excluded because their bounds change.
-            if constexpr (!tagged) {
-                if (*tightened && !check_cycle_(solver, cc, var, co > 0)) {
-                    return false;
-                }
             }
         }
         return true;
@@ -199,18 +203,22 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
                 }
             }
         };
-        auto slack = cycle->rhs - calculate_bounds(solver, cycle->elements).first;
+        // Note: Using a constraint instead of its elements is important for
+        // performance. There are no further instances of the functions below,
+        // which would keep the compiler from inlining them where it matters.
+        auto sum = SumConstraint::create(TRUE_LIT, cycle->rhs, cycle->elements, false);
+        auto slack = sum->rhs() - calculate_bounds(solver, *sum).first;
         if (slack < 0) {
             ++solver.statistics().cycles;
             auto &reason = solver.temp_reason();
             explain(reason);
             // Note: During initialization, clauses are added later. Propagating
             // stops tightening bounds right away.
-            return add_reason_(solver, cc, cycle->elements, slack, reason) && add_clause_(cc, reason) && cc.propagate();
+            return add_reason_(solver, cc, *sum, slack, reason) && add_clause_(cc, reason) && cc.propagate();
         }
         auto found = false;
-        for (auto [co, var] : cycle->elements) {
-            auto tightened = propagate_bound_(solver, cc, cycle->elements, slack, explain, var, co);
+        for (auto [co, var] : *sum) {
+            auto tightened = propagate_bound_(solver, cc, *sum, slack, explain, var, co);
             if (!tightened.has_value()) {
                 return false;
             }
