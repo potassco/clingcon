@@ -29,6 +29,7 @@
 #include <array>
 #include <functional>
 #include <map>
+#include <numeric>
 #include <ranges>
 #include <sstream>
 #include <string>
@@ -56,15 +57,33 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
     void show_signature(std::string_view name, size_t arity) override { propagator_.show_signature(name, arity); }
     void show_variable(var_t var) override { propagator_.show_variable(var); }
     [[nodiscard]] auto add_variable(Clingo::Symbol sym) -> var_t override { return propagator_.add_variable(sym); }
-    [[nodiscard]] auto add_constraint(lit_t lit, CoVarVec const &elems, val_t rhs, bool strict) -> bool override {
+
+    //! Add a sum constraint.
+    //!
+    //! The coefficients are divided by their greatest common divisor rounding
+    //! the right-hand side.
+    [[nodiscard]] auto add_constraint(lit_t lit, CoVarVec const &in_elems, val_t rhs, bool strict) -> bool override {
         if (!strict && cc_.assignment().is_false(lit)) {
             return true;
         }
 
-        if (elems.size() == 1) {
-            auto [co, var] = elems.front();
+        if (in_elems.size() == 1) {
+            auto [co, var] = in_elems.front();
             simple_.emplace_back(lit, co, var, rhs, strict);
             return true;
+        }
+
+        // Note: The negated constraint is rounded correctly, too.
+        auto elems = in_elems;
+        val_t divisor = 0;
+        for (auto const &[co, var] : elems) {
+            divisor = std::gcd(divisor, co);
+        }
+        if (divisor > 1) {
+            for (auto &[co, var] : elems) {
+                co /= divisor;
+            }
+            rhs = floordiv(rhs, divisor);
         }
 
         propagator_.add_constraint(SumConstraint::create(lit, rhs, elems, propagator_.config().sort_constraints));
@@ -89,6 +108,11 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
             }
             return add_constraint(lit, vars, rhs, strict);
         }
+        // Note: See add_constraint().
+        auto divisor = std::gcd(co_ab, co_c);
+        co_ab /= divisor;
+        co_c /= divisor;
+        rhs = floordiv(rhs, divisor);
         propagator_.add_constraint(
             UniqueConstraint{new NonlinearConstraint{lit, co_ab, var_a, var_b, co_c, var_c, rhs}});
         if (strict) {

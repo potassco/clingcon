@@ -1060,27 +1060,14 @@ template <class TermVec>
     return true;
 }
 
-// Divide the coefficients by their greatest common divisor and round the right
-// hand side.
-//
-// Returns false if equality cannot hold because the right hand side is not
-// divisible. In this case, nothing is changed.
-template <class TermVec> [[nodiscard]] auto divide_by_gcd(TermVec &elements, std::string_view op, val_t &rhs) -> bool {
-    val_t d = 0;
+// Check if equality can hold given the greatest common divisor of the
+// coefficients.
+template <class TermVec> [[nodiscard]] auto is_divisible(TermVec const &elements, val_t rhs) -> bool {
+    val_t divisor = 0;
     for (auto const &element : elements) {
-        d = std::gcd(d, element.first);
+        divisor = std::gcd(divisor, element.first);
     }
-    if (d <= 1) {
-        return true;
-    }
-    if (rhs % d != 0 && (op == "=" || op == "!=")) {
-        return false;
-    }
-    for (auto &element : elements) {
-        element.first /= d;
-    }
-    rhs = op == "<=" || op == ">" ? floordiv(rhs, d) : ceildiv(rhs, d);
-    return true;
+    return divisor == 0 || rhs % divisor == 0;
 }
 
 // Adds constraints from the given theory atom to the builder.
@@ -1109,10 +1096,10 @@ template <class TermVec, bool is_sum = true>
 
     // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     auto op = std::string_view{guard->first};
-    if (!divide_by_gcd(elements, op, rhs)) {
-        if (op == "=") {
-            return builder.add_clause(std::to_array({-literal}));
-        }
+    if (op == "=" && !is_divisible(elements, rhs)) {
+        return builder.add_clause(std::to_array({-literal}));
+    }
+    if (op == "!=" && !is_divisible(elements, rhs)) {
         return !strict || builder.add_clause(std::to_array({literal}));
     }
 

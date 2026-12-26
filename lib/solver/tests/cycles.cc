@@ -167,4 +167,16 @@ TEST_CASE_METHOD(Fixture, "rounding keeps solutions", "[solving]") {
     // conditional elements
     REQUIRE(solve("{ a }. &sum{ 2*x: a; 4*y } <= 3.", 0, 1) == S({"a x=0 y=0", "a x=1 y=0", "x=0 y=0", "x=1 y=0"}));
     REQUIRE(solve("{ a }. &sum{ 2*x: a; 4*y } = 3.", 0, 1).empty());
+    // both directions of a constraint
+    REQUIRE(solve("a :- &sum{ 2*x; -4*y } <= -1.", 0, 1) == S({"a x=0 y=1", "a x=1 y=1", "x=0 y=0", "x=1 y=0"}));
+    REQUIRE(solve("a :- &sum{ 2*x; -4*y } > -3.", 0, 1) == S({"a x=0 y=0", "a x=1 y=0", "a x=1 y=1", "x=0 y=1"}));
+    // constraints with two elements are represented by sums
+    REQUIRE(solve("&distinct{ 2*x; 2*y }.", 0, 1) == S({"x=0 y=1", "x=1 y=0"}));
+    REQUIRE(solve("&distinct{ 2*x; 2*y + 1 }.", 0, 1) == S({"x=0 y=0", "x=0 y=1", "x=1 y=0", "x=1 y=1"}));
+    // nonlinear constraints
+    REQUIRE(solve("&nsum{ 2*x*y } <= 3.", 1, 2) == S({"x=1 y=1"}));
+    REQUIRE(solve("&nsum{ 2*x*y } >= 3.", 1, 2) == S({"x=1 y=2", "x=2 y=1", "x=2 y=2"}));
+    REQUIRE(solve("a :- &nsum{ 4*x*y } <= 6*z + 1.", 1, 2) ==
+            S({"a x=1 y=1 z=1", "a x=1 y=1 z=2", "a x=1 y=2 z=2", "a x=2 y=1 z=2", "x=1 y=2 z=1", "x=2 y=1 z=1",
+               "x=2 y=2 z=1", "x=2 y=2 z=2"}));
 }
