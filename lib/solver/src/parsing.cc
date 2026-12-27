@@ -255,14 +255,14 @@ auto simplify(NonlinearTermVec &vec, bool drop_zero) -> val_t {
     var_t var_c{INVALID_VAR};
     val_t co_c{0};
     for (auto const &[co, vars] : elements) {
-        check_syntax(vars.size() <= 2, "nonlinear terms with more than 2 variables are not supported");
+        check_syntax(vars.size() <= 2, "Invalid Syntax: nonlinear terms with more than 2 variables are not supported");
         if (vars.size() == 1) {
-            check_syntax(co_c == 0, "nonlinear sums can have at most one linear term");
+            check_syntax(co_c == 0, "Invalid Syntax: nonlinear sums can have at most one linear term");
             co_c = co;
             var_c = vars.front();
         }
         if (vars.size() == 2) {
-            check_syntax(co_ab == 0, "nonlinear sums can have at most one nonlinear term");
+            check_syntax(co_ab == 0, "Invalid Syntax: nonlinear sums can have at most one nonlinear term");
             co_ab = co;
             var_a = vars.front();
             var_b = vars.back();
@@ -813,16 +813,33 @@ void parse_show(Clingo::Library const &lib, AbstractConstraintBuilder &builder, 
 
 //! Get a string representation of an atom for error messages.
 //!
-//! This removes the tags added when rewriting the atom.
+//! This removes the tags and terms added when rewriting the atom.
 auto to_string(Clingo::TheoryAtom const &atom) -> std::string {
-    auto str = atom.to_string();
-    if (str.starts_with("&__")) {
-        str.erase(1, 2);
-        if (auto pos = str.find('_'); pos != std::string::npos) {
-            str.erase(pos, 2);
-        }
+    auto name = atom.name().to_string();
+    if (name.starts_with("__")) {
+        name = name.substr(2, name.size() - 4);
     }
-    return str;
+    auto res = "&" + name + " {";
+    auto const *sep = " ";
+    for (auto const &elem : atom.elements()) {
+        auto str = elem.to_string();
+        // Note: Only elements of heuristic directives have more than one term.
+        if (auto tuple = elem.tuple(); tuple.size() > 1 && name != "heuristic") {
+            auto pos = tuple.front().to_string().size();
+            size_t size = 0;
+            for (auto const &term : tuple | std::views::drop(1)) {
+                size += 1 + term.to_string().size();
+            }
+            str.erase(pos, size);
+        }
+        res += sep + str;
+        sep = "; ";
+    }
+    res += " }";
+    if (auto guard = atom.guard(); guard.has_value()) {
+        res += " " + std::string{guard->first} + " " + guard->second.to_string();
+    }
+    return res;
 }
 
 [[nodiscard]] auto parse_disjoint(Clingo::Library const &lib, AbstractConstraintBuilder &builder,

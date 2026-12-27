@@ -75,10 +75,10 @@ inline auto is_valid_var(var_t var) -> bool {
 
 template <class I> inline auto check_valid_value(I val) -> val_t {
     if (val < MIN_VAL) {
-        throw std::underflow_error("value too small");
+        throw std::underflow_error("value out of range");
     }
     if (val > MAX_VAL) {
-        throw std::overflow_error("value too large");
+        throw std::overflow_error("value out of range");
     }
     return val;
 }

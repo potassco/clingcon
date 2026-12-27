@@ -73,12 +73,13 @@ template <typename... Views> auto match_constant(Clingo::AST::Node const &ast, V
             return (ast.symbol(Attribute::symbol).match(names, 0) || ...);
         }
         case NodeType::term_function: {
-            check_syntax(ast.number(Attribute::external) == 0, "theory atom names must not be external");
+            check_syntax(ast.number(Attribute::external) == 0,
+                         "Invalid Syntax: theory atom names must not be external");
             if (((ast.string(Attribute::name) != names) && ...)) {
                 return false;
             }
             auto pool = ast.nodes(Attribute::pool);
-            check_syntax(pool.size() == 1, "theory atom names must not contain pools");
+            check_syntax(pool.size() == 1, "Invalid Syntax: theory atom names must not contain pools");
             return pool.front().nodes(Attribute::arguments).empty();
         }
         default: {

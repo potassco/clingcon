@@ -306,9 +306,14 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
             minimize_ = nullptr;
         }
         for (auto &[priority, elems] : minimize_elems_) {
-            auto adjust = simplify(elems, true);
-            check_range_(elems);
-            levels_.push_back({priority, adjust, std::move(elems)});
+            try {
+                auto adjust = simplify(elems, true);
+                check_range_(elems);
+                levels_.push_back({priority, adjust, std::move(elems)});
+            } catch (std::runtime_error const &e) {
+                throw std::runtime_error(std::string{e.what()} + "\n  in objective with priority " +
+                                         std::to_string(priority));
+            }
         }
     }
 

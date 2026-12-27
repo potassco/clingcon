@@ -461,6 +461,12 @@ TEST_CASE_METHOD(Fixture, "parsing errors") {
     };
     REQUIRE(error("&sum { x/1 } <= 2.") ==
             "Invalid Syntax: arithmetic operations need integers\n  in &sum { (x/1) } <= 2");
+    REQUIRE(error("a(1..2). &sum { x/1 : a(X) } <= 2.") ==
+            "Invalid Syntax: arithmetic operations need integers\n  in &sum { (x/1); (x/1) } <= 2");
+    REQUIRE(error("&minimize { x/1; y }.") ==
+            "Invalid Syntax: arithmetic operations need integers\n  in &minimize { (x/1); y }");
+    REQUIRE(error("&heuristic { x, 1/0 }.") == "division by zero\n  in &heuristic { x,(1/0) }");
+    REQUIRE(error("&sum { } <= 1/0.") == "division by zero\n  in &sum { } <= (1/0)");
     REQUIRE(error("a :- &nsum { x } <= 1/0.") == "division by zero\n  in &nsum { x } <= (1/0)");
     REQUIRE(error(":- &sum { x }.") == "Invalid Syntax: relation expected\n  in &sum { x }");
     REQUIRE(error("&dom { y } = x_h.") == "Invalid Syntax: invalid dom statement\n  in &dom { y } = x_h");
