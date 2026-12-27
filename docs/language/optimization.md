@@ -118,9 +118,9 @@ There are some differences if an objective is not translated:
 
 - The last solution is optimal if the search has been completed. The result is
   `SATISFIABLE` and not `OPTIMUM FOUND`.
-- Options `--opt-mode` and `--opt-strategy` do not affect the objective. In
-  particular, enumerating all optimal solutions needs a second call with a
-  constraint that fixes the costs.
+- Options `--opt-mode` and `--opt-strategy` do not affect the objective. There
+  is a warning if the former is used. In particular, enumerating all optimal
+  solutions needs a second call with a constraint that fixes the costs.
 - Do not combine the objective with `#minimize` statements. There is a warning
   if this happens.
 

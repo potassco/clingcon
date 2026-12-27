@@ -36,6 +36,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 
 namespace Clingcon {
 
@@ -776,6 +777,11 @@ void Propagator::do_init(Clingo::Assignment assignment, Clingo::PropagateInit in
     if (has_minimize()) {
         init.check_mode(Clingo::PropagatorCheckMode::both);
         logger_ = init.logger();
+        if (opt_mode_ && !std::exchange(warned_opt_mode_, true)) {
+            logger_->log(Clingo::MessageCode::warn,
+                         "opt-mode is ignored because the objective has not been translated: "
+                         "see options --translate-opt and --opt-scheme");
+        }
     }
 
     auto max_var = static_cast<var_t>(cc.assignment().size());

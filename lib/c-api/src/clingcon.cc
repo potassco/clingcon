@@ -713,6 +713,7 @@ struct clingcon_theory {
             theory->configure_enumeration(ctl);
             theory->configure_watches(ctl);
             theory->warn_record(ctl);
+            theory->propagator.set_opt_mode(ctl.config()["solve"]["opt_mode"].value() != "opt");
         }
         CLINGO_CATCH;
     }

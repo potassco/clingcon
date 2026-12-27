@@ -260,6 +260,39 @@ TEST_CASE("enum mode warning", "[clingo]") {
     REQUIRE(warnings({"0", "--enum-mode=record"}, "{a; b}.") == 0);
 }
 
+TEST_CASE("opt mode warning", "[clingo]") {
+    // solve twice and return the number of warnings
+    auto warnings = [](Clingo::StringList options, char const *translate, std::string_view program) -> int {
+        auto num = 0;
+        auto lib = Clingo::Library{};
+        auto theory = Clingo::Theory{lib, clingcon_create};
+        auto logger = Clingo::Logger{[&num](Clingo::Message const &msg) -> void {
+            if (msg.code == Clingo::MessageCode::warn && msg.text.find("opt-mode") != std::string_view::npos) {
+                ++num;
+            }
+        }};
+        auto ctl = Clingo::Control{lib, options, &logger};
+        theory.register_theory(ctl);
+        ctl.config()["clingcon.translate_opt"] = translate;
+        theory.rewrite(lib, ctl, program);
+        ctl.ground();
+        for (auto i = 0; i != 2; ++i) {
+            theory.prepare(ctl);
+            static_cast<void>(ctl.solve());
+        }
+        return num;
+    };
+    auto const *csp = "&dom { 0..3 } = x. &minimize { x }.";
+    REQUIRE(warnings({"--opt-mode=optN"}, "0", csp) == 1);
+    REQUIRE(warnings({"--opt-mode=ignore"}, "0", csp) == 1);
+    REQUIRE(warnings({"--opt-mode=enum,2"}, "0", csp) == 1);
+    REQUIRE(warnings({"--opt-mode=opt,2"}, "0", csp) == 1);
+    REQUIRE(warnings({"--opt-mode=opt"}, "0", csp) == 0);
+    REQUIRE(warnings({}, "0", csp) == 0);
+    REQUIRE(warnings({"--opt-mode=optN"}, "max", csp) == 0);
+    REQUIRE(warnings({"--opt-mode=optN"}, "0", "&dom { 0..3 } = x. {a}. #minimize { 1: a }.") == 0);
+}
+
 TEST_CASE("heuristic warning", "[clingo]") {
     auto [key, value, before, expected] = GENERATE(Catch::Generators::table<char const *, char const *, bool, int>({
         {"clingcon.order_heuristic", "max-chain", false, 1},

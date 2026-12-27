@@ -44,6 +44,7 @@
 - report costs in the statistics as array `Costs` with one value per priority (replaces `Cost`); calls without solutions keep the previous values
 - translate small objectives by default (`--translate-opt=10000`); their costs are printed as `Optimization` instead of `Cost`
 - warn about mixing `#minimize` with `&minimize` constraints that are not translated
+- warn if `--opt-mode` is ignored because an objective is not translated
 - warn about `--enum-mode=record`, which can miss solutions and optima
 - reject negative numbers for options that require non-negative ones
 - improve translation of `&disjoint` constraints with two elements

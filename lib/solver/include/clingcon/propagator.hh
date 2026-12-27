@@ -175,6 +175,12 @@ class Propagator final : public Clingo::Heuristic {
     //! Should be called on total assignments.
     [[nodiscard]] auto get_value(var_t var, uint32_t thread_id) const -> val_t;
 
+    //! Set whether a mode or bounds to optimize have been selected in clasp.
+    //!
+    //! They only affect objectives that are translated. There is a warning if
+    //! they are ignored.
+    void set_opt_mode(bool selected) { opt_mode_ = selected; }
+
     //! Check if the propagator has a minimize constraint.
     [[nodiscard]] auto has_minimize() const -> bool { return minimize_ != nullptr; }
     //! Get a reference to the propagator's minimize constraint.
@@ -269,6 +275,8 @@ class Propagator final : public Clingo::Heuristic {
     std::vector<lit_t> guard_literals_;     //!< literals for guards that are reused in later solve steps
     std::optional<Clingo::Logger> logger_;  //!< logger to warn once per step about mixed objectives
     bool ignored_directives_{false};        //!< whether there are directives that no solver follows
+    bool opt_mode_{false};                  //!< whether a mode or bounds to optimize have been selected
+    bool warned_opt_mode_{false};           //!< whether there has been a warning about the mode
     bool show_{false};                      //!< whether there is a show statement
 };
 
