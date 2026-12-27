@@ -513,6 +513,14 @@ TEST_CASE_METHOD(Fixture, "configured bounds", "[clingo]") {
     REQUIRE(result == (RV{{{{sym_a, 2}}, {}}, {{{sym_a, 3}}, {}}}));
 }
 
+TEST_CASE_METHOD(Fixture, "invalid bounds", "[clingo]") {
+    cfg["clingcon.min_int"] = "5";
+    cfg["clingcon.max_int"] = "2";
+    theory.rewrite(lib, ctl, "&sum { a } >= 0.\n");
+    ctl.ground();
+    REQUIRE_THROWS(theory.prepare(ctl));
+}
+
 TEST_CASE_METHOD(Fixture, "lookup symbols", "[clingo]") {
     theory.rewrite(lib, ctl, "&sum { -f(1) } = 5.\n&sum { a } = 6.\n");
     ctl.ground();

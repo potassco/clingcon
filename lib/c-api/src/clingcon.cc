@@ -812,6 +812,7 @@ struct clingcon_theory {
     static auto prepare(void *self, clingo_control_t *control) -> bool {
         CLINGO_TRY {
             auto *theory = static_cast<clingcon_theory *>(self);
+            theory->validate_config();
             if (!theory->initialized) {
                 static constexpr clingo_propagator_t propagator = {
                     init, nullptr, propagate, undo, check, nullptr, nullptr,
@@ -933,14 +934,18 @@ struct clingcon_theory {
         CLINGO_CATCH;
     }
 
+    //! Check values of options that depend on each other.
+    void validate_config() {
+        auto const &config = propagator.config();
+        if (config.min_int() > config.max_int()) {
+            throw std::runtime_error("min-int must be smaller than or equal to max-int");
+        }
+    }
+
     static auto validate_options(void *self) -> bool {
         CLINGO_TRY {
             auto *theory = static_cast<clingcon_theory *>(self);
-            auto &config = theory->propagator.config();
-
-            if (config.min_int() > config.max_int()) {
-                throw std::runtime_error("min-int must be smaller than or equal to max-int");
-            }
+            theory->validate_config();
         }
         CLINGO_CATCH;
     }
