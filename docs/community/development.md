@@ -1,0 +1,81 @@
+---
+icon: material/code-braces
+---
+
+# Development
+
+## Building and Testing
+
+*clingcon* is written in C++20 and built with [CMake]. The requirements can be
+installed with conda, taking *clingo* 6 from the `dev-20` label of the potassco
+channel:
+
+```console
+conda create -n clingcon -c potassco/label/dev-20 -c conda-forge cmake ninja clingo cxx-compiler pytest
+conda activate clingcon
+```
+
+To build the project with its tests and run them:
+
+```console
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCLINGCON_BUILD_TESTS=On
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+The tests comprise unit tests of the solver written with Catch2 as well as
+tests of the Python API and the application.
+
+The following CMake options are useful during development:
+
+`CLINGCON_CROSSCHECK`
+:   Enable additional, expensive consistency checks of the solver state.
+
+`CLINGCON_PROFILE`
+:   Link against gperftools for profiling, see [below](#profiling).
+
+Furthermore, option `--check-state` of *clingcon* checks invariants of the
+solver during the search.
+
+## Code Style
+
+The repository uses [pre-commit] to check formatting and to run linters:
+
+```console
+pre-commit run --all-files
+```
+
+## Profiling
+
+To profile, install [gperftools] and use the makefile to create a build with
+profiling enabled:
+
+```console
+make BUILD_TYPE=profile
+./build/profile/bin/clingcon <options>
+```
+
+To visualize the call graph or to browse the profiling data, use one of the
+following calls:
+
+```console
+pprof --gv ./build/profile/bin/clingcon clingcon.solve.prof
+pprof --callgrind ./build/profile/bin/clingcon clingcon.solve.prof > clingcon.solve.out
+kcachegrind clingcon.solve.out
+```
+
+## Documentation
+
+The documentation is built with [Zensical]. To preview it locally, install
+the requirements and start the development server from the repository's root
+directory:
+
+```console
+pip install -r docs/requirements.txt
+zensical serve
+```
+
+[CMake]: https://cmake.org
+[gperftools]: https://gperftools.github.io/gperftools/cpuprofile.html
+[pre-commit]: https://pre-commit.com
+[Zensical]: https://zensical.org

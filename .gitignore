@@ -18,3 +18,4 @@ _skbuild/
 /CMakeSettings.json
 *.swp
 *.egg-info/
+/site/
