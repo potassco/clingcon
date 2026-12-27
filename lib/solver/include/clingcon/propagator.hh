@@ -59,7 +59,7 @@ class Propagator final : public Clingo::Heuristic {
     using Sig = std::pair<std::string, size_t>;
     using VarMap = std::map<var_t, Clingo::Symbol>;
     using SymMap = std::unordered_map<Clingo::Symbol, var_t>;
-    using VarSet = std::unordered_set<var_t>;
+    using SymSet = std::unordered_set<Clingo::Symbol>;
     using SigSet = std::set<Sig>;
 
     explicit Propagator(Clingo::Library lib) : lib_{std::move(lib)} {}
@@ -91,8 +91,10 @@ class Propagator final : public Clingo::Heuristic {
     //! shown.
     void show() { show_ = true; }
 
-    //! Show the given variable.
-    void show_variable(var_t var);
+    //! Show the variable with the given name.
+    //!
+    //! Names that do not refer to variables are ignored.
+    void show_variable(Clingo::Symbol name);
 
     //! Show variables with the given signature.
     void show_signature(std::string_view name, size_t arity);
@@ -211,7 +213,7 @@ class Propagator final : public Clingo::Heuristic {
     }
 
     //! Determine if the variable with the given symbol should be shown.
-    [[nodiscard]] auto shown_(var_t var, Clingo::Symbol const &sym) const -> bool;
+    [[nodiscard]] auto shown_(Clingo::Symbol const &sym) const -> bool;
 
     //! Add collected statistics in stats to the clingo's statistics.
     static void add_statistics_(Clingo::Stats root, Statistics &stats);
@@ -254,7 +256,7 @@ class Propagator final : public Clingo::Heuristic {
     VarMap var_map_;                        //!< map from indices to variable names
     Statistics stats_step_;                 //!< statistics of the current call
     Statistics stats_accu_;                 //!< accumulated statistics
-    VarSet show_variable_;                  //!< variables to show
+    SymSet show_variable_;                  //!< names of variables to show
     SigSet show_signature_;                 //!< signatures to show
     AuxMap aux_map_;                        //!< map from (var, cond) pairs to aux vars
     MinimizeConstraint *minimize_{nullptr}; //!< minimize constraint

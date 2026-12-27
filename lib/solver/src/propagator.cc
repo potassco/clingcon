@@ -64,7 +64,7 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
     [[nodiscard]] auto add_clause(Clingo::SolverLiteralSpan clause) -> bool override { return cc_.add_clause(clause); }
     void add_show() override { propagator_.show(); }
     void show_signature(std::string_view name, size_t arity) override { propagator_.show_signature(name, arity); }
-    void show_variable(var_t var) override { propagator_.show_variable(var); }
+    void show_variable(Clingo::Symbol name) override { propagator_.show_variable(std::move(name)); }
     [[nodiscard]] auto add_variable(Clingo::Symbol sym) -> var_t override { return propagator_.add_variable(sym); }
 
     //! Add a sum constraint.
@@ -388,7 +388,7 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
 void Propagator::on_model(Clingo::Model &model) {
     std::vector<Clingo::Symbol> symbols;
     for (auto const &[var, sym] : var_map_) {
-        if (shown_(var, sym)) {
+        if (shown_(sym)) {
             auto value = Clingo::Number(get_value(var, model.thread_id()));
             symbols.emplace_back(Clingo::Function(lib_, "__csp", {sym, value}));
         }
@@ -529,8 +529,8 @@ auto Propagator::add_cond_var(var_t var, lit_t lit) -> std::pair<var_t, bool> {
     return {it->second, inserted};
 }
 
-void Propagator::show_variable(var_t var) {
-    show_variable_.emplace(var);
+void Propagator::show_variable(Clingo::Symbol name) {
+    show_variable_.emplace(std::move(name));
 }
 
 void Propagator::show_signature(std::string_view name, size_t arity) {
@@ -904,11 +904,11 @@ auto Propagator::do_decide(Clingo::Assignment assign, lit_t fallback) -> lit_t {
 
 auto Propagator::shown(var_t var) const -> bool {
     auto sym = get_symbol(var);
-    return sym.has_value() && shown_(var, *sym);
+    return sym.has_value() && shown_(*sym);
 }
 
-auto Propagator::shown_(var_t var, Clingo::Symbol const &sym) const -> bool {
-    return !show_ || show_variable_.contains(var) ||
+auto Propagator::shown_(Clingo::Symbol const &sym) const -> bool {
+    return !show_ || show_variable_.contains(sym) ||
            (sym.type() == Clingo::SymbolType::function &&
             show_signature_.contains(Sig(sym.name(), sym.arguments().size())));
 }

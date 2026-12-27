@@ -112,8 +112,10 @@ class AbstractConstraintBuilder {
     virtual void add_show() = 0;
     //! Show variables with the given signature.
     virtual void show_signature(std::string_view name, size_t arity) = 0;
-    //! Show the given variable.
-    virtual void show_variable(var_t idx) = 0;
+    //! Show the variable with the given name.
+    //!
+    //! This does not add the variable.
+    virtual void show_variable(Clingo::Symbol name) = 0;
     //! Get the integer representing a variable.
     [[nodiscard]] virtual auto add_variable(Clingo::Symbol var) -> var_t = 0;
     //! Add a constraint.

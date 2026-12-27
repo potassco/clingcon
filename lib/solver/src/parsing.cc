@@ -1263,7 +1263,7 @@ void parse_show_elem(Clingo::Library const &lib, AbstractConstraintBuilder &buil
         auto a = evaluate(lib, term);
         check_syntax(a.type() != Clingo::SymbolType::number, "Invalid Syntax: invalid show statement");
 
-        builder.show_variable(builder.add_variable(a));
+        builder.show_variable(a);
     }
 }
 void parse_show(Clingo::Library const &lib, AbstractConstraintBuilder &builder, Clingo::TheoryAtom const &atom) {

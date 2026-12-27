@@ -90,7 +90,7 @@ class TestBuilder : public Clingcon::AbstractConstraintBuilder {
         oss_ << "#show " << name << "/" << arity << ".";
     }
 
-    void show_variable(var_t idx) override { oss_ << "#show " << vars_[idx] << "."; }
+    void show_variable(Clingo::Symbol name) override { oss_ << "#show " << name << "."; }
 
     auto add_variable(Clingo::Symbol var) -> var_t override {
         auto it = std::ranges::find(vars_, var);
