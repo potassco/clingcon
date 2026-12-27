@@ -586,4 +586,9 @@ TEST_CASE_METHOD(Fixture, "assignment with auxiliary variables", "[clingo]") {
     }
 }
 
+TEST_CASE_METHOD(Fixture, "multiple controls", "[clingo]") {
+    auto other = Clingo::Control{lib};
+    REQUIRE_THROWS(theory.register_theory(other));
+}
+
 } // namespace Clingcon

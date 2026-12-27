@@ -765,6 +765,9 @@ struct clingcon_theory {
     static auto register_(void *self, clingo_control_t *control) -> bool {
         CLINGO_TRY {
             auto *theory = static_cast<clingcon_theory *>(self);
+            if (std::exchange(theory->registered, true)) {
+                throw std::runtime_error("theory is already registered with a control object");
+            }
             auto &theory_cfg = theory->propagator.config();
             auto ctl = Clingo::Control{control, true};
             auto cnf = ctl.config();
@@ -1044,6 +1047,7 @@ struct clingcon_theory {
     Clingo::Options::ParserList parsers;
     RewriteState rewrite_state;
     bool shift_constraints{true};
+    bool registered{false};
     bool initialized{false};
     bool can_decide{false};
     bool warned_heuristic{false};
