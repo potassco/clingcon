@@ -260,6 +260,36 @@ TEST_CASE("enum mode warning", "[clingo]") {
     REQUIRE(warnings({"0", "--enum-mode=record"}, "{a; b}.") == 0);
 }
 
+TEST_CASE("heuristic warning", "[clingo]") {
+    auto [key, value, before, expected] = GENERATE(Catch::Generators::table<char const *, char const *, bool, int>({
+        {"clingcon.order_heuristic", "max-chain", false, 1},
+        {"clingcon.order_heuristic", "max-chain", true, 0},
+        {"clingcon.opt_scheme", "levels", false, 1},
+        {"clingcon.opt_scheme", "levels", true, 0},
+        {"clingcon.split_all", "yes", false, 0},
+    }));
+    CAPTURE(key, value, before);
+    auto num = 0;
+    auto lib = Clingo::Library{};
+    auto theory = Clingo::Theory{lib, clingcon_create};
+    auto logger = Clingo::Logger{[&num](Clingo::Message const &msg) -> void {
+        if (msg.code == Clingo::MessageCode::warn && msg.text.find("order-heuristic") != std::string_view::npos) {
+            ++num;
+        }
+    }};
+    auto ctl = Clingo::Control{lib, {}, &logger};
+    theory.register_theory(ctl);
+    auto cfg = ctl.config();
+    if (before) {
+        cfg[key] = value;
+    }
+    theory.prepare(ctl);
+    cfg[key] = value;
+    theory.prepare(ctl);
+    theory.prepare(ctl);
+    REQUIRE(num == expected);
+}
+
 TEST_CASE_METHOD(Fixture, "solving not_equal", "[clingo]") {
     theory.rewrite(lib, ctl, "&dom { 5..6 } = b. { a }. &diff { b - 0 } != 5 :- not a.\n");
     ctl.ground();

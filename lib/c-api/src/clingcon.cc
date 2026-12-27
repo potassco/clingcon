@@ -821,11 +821,12 @@ struct clingcon_theory {
                     init, nullptr, propagate, undo, check, decide, nullptr,
                 };
                 theory->initialized = true;
-                auto &cnf = theory->propagator.config();
-                handle_error(clingo_control_register_propagator(control, cnf.has_heuristic() ? &heuristic : &propagator,
+                theory->can_decide = theory->propagator.config().has_heuristic();
+                handle_error(clingo_control_register_propagator(control, theory->can_decide ? &heuristic : &propagator,
                                                                 &theory->propagator));
             }
             Clingo::Control ctl{control, true};
+            theory->warn_heuristic(ctl);
             theory->configure_enumeration(ctl);
             theory->warn_record(ctl);
         }
@@ -864,6 +865,18 @@ struct clingcon_theory {
         if (is_application && cnf["enum_mode"].value() == (control_enumeration ? "user" : "auto")) {
             control_enumeration = has_objective && cnf["opt_mode"].value() == "opt";
             cnf["enum_mode"] = control_enumeration ? "user" : "auto";
+        }
+    }
+
+    //! Warn if options that affect decisions are selected too late.
+    //!
+    //! To not slow down the search, the propagator only takes part in decisions
+    //! if this is necessary when it is registered.
+    void warn_heuristic(Clingo::Control &ctl) {
+        if (!warned_heuristic && !can_decide && propagator.config().has_heuristic()) {
+            ctl.logger().log(Clingo::MessageCode::warn,
+                             "order-heuristic and opt-scheme should be selected before solving first");
+            warned_heuristic = true;
         }
     }
 
@@ -1032,6 +1045,8 @@ struct clingcon_theory {
     RewriteState rewrite_state;
     bool shift_constraints{true};
     bool initialized{false};
+    bool can_decide{false};
+    bool warned_heuristic{false};
     bool warned_record{false};
     bool has_atoms{false};
     bool has_objective{false};
