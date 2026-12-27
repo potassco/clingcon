@@ -135,9 +135,12 @@ inline auto create_configs(val_t min_int = Clingcon::DEFAULT_MIN_INT, val_t max_
     auto bisect = make_config(0, 0, 0, 0, 0, min_int, max_int, true, false, false);
     bisect.opt_scheme = OptScheme::Bisect;
     bisect.target_factor = 0.5;
+    auto hall = make_config(0, 0, 0, 0, 0, min_int, max_int, true, false, false);
+    hall.propagate_hall = true;
     return {
         separate,                                                          // optimize levels one after the other
         bisect,                                                            // bisect costs
+        hall,                                                              // propagate Hall intervals
         make_config(0, 0, 0, 0, 0, min_int, max_int, false, false, false), // basic
         make_config(0, 0, 0, 0, 0, min_int, max_int, true, false, false),  // sort constraints
         make_config(0, f, m, m, o, min_int, max_int, true, false, false),  // translate

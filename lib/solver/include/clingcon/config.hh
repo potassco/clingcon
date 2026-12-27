@@ -98,6 +98,7 @@ constexpr SignMinimize DEFAULT_SIGN_MINIMIZE{SignMinimize::Direct};
 constexpr bool DEFAULT_CHECK_SOLUTION{true};
 constexpr bool DEFAULT_CHECK_STATE{false};
 constexpr bool DEFAULT_ADD_ORDER_CLAUSES{false};
+constexpr bool DEFAULT_PROPAGATE_HALL{false};
 
 #define CLINGCON_THREAD_CONFIG(type, name, default_value)                                                              \
   private:                                                                                                             \
@@ -155,6 +156,8 @@ class Config {
     bool sort_constraints{DEFAULT_SORT_CONSTRAINTS};
     bool literals_only{DEFAULT_LITERALS_ONLY};
     bool add_order_clauses{DEFAULT_ADD_ORDER_CLAUSES};
+    //! Whether to consider the elements of distinct constraints together.
+    bool propagate_hall{DEFAULT_PROPAGATE_HALL};
     //! The scheme to optimize objectives that are not translated.
     OptScheme opt_scheme{DEFAULT_OPT_SCHEME};
     //! The number of targets relative to the steps needed to bisect the costs.

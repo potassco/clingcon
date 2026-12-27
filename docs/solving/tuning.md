@@ -56,6 +56,7 @@ problems varies a lot.
 | Objectives with priorities                       | `--opt-scheme=levels`                           |
 | Small values are likely part of solutions        | `--sign-value=-` or `--sign-value=+`            |
 | There is a known strategy to build solutions     | [`&heuristic`](../language/heuristics.md) directives |
+| `&distinct` constraints with scarce values, like in the [Golomb ruler](../examples/golomb-ruler.md) | `--propagate-hall` |
 | Domains are small                                | larger limits for `--translate-clauses` or `--translate-distinct` |
 | Preprocessing takes too long                     | smaller limits for the same options             |
 

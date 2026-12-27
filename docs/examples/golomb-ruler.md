@@ -32,6 +32,15 @@ interesting part is the `&distinct` constraint, whose elements are the differenc
 between all pairs of marks. There is no need to introduce variables for the
 distances.
 
+Values for distances are scarce if a ruler is short. Option `--propagate-hall`
+helps to notice this earlier. Showing that there is no ruler with 9 marks and 44
+positions takes about half as many conflicts or less:
+
+```console
+$ clingcon examples/golomb-ruler/golomb.lp -c o=9 -c l=44 --propagate-hall
+UNSATISFIABLE
+```
+
 ## `golomb.lp`
 
 ```clingo

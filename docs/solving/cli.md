@@ -34,6 +34,7 @@ These options control how constraints are simplified and
 | `--translate-distinct=<n>`         | Translate `&distinct` to at most `n` weight constraints.       | `1000`         |
 | `--translate-opt=<n>`              | Translate objectives requiring less than `n` literals (`0` never, `max` always). | `10000` |
 | `--[no-]add-order-clauses`         | Add binary clauses for order literals after translation.       | disabled       |
+| `--[no-]propagate-hall`            | Propagate Hall intervals of `&distinct` constraints instead of translating them. | disabled |
 | `--propagate-domains=<n>`          | Restrict domains using equalities computing at most `n` intervals (`0` disables). | `1000` |
 | `--split-sums=<n>`                 | Split sums with more than `n` variables (`0` disables).        | `0`            |
 

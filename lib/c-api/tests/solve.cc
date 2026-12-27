@@ -496,6 +496,7 @@ TEST_CASE_METHOD(Fixture, "solving task-assignment", "[clingo]") {
     cfg["clingcon.translate_opt"] = "0";
     cfg["clingcon.opt_scheme"] = GENERATE("joint", "bisect,0.5");
     cfg["clingcon.add_order_clauses"] = on_off;
+    cfg["clingcon.propagate_hall"] = on_off;
     cfg["clingcon.min_int"] = "-1000";
     cfg["clingcon.max_int"] = "1000";
     cfg["clingcon.check_solution"] = "1";
@@ -520,8 +521,8 @@ TEST_CASE_METHOD(Fixture, "configuration values", "[clingo]") {
     };
     for (auto const *key :
          {"clingcon.shift_constraints", "clingcon.sort_constraints", "clingcon.literals_only",
-          "clingcon.add_order_clauses", "clingcon.check_solution", "clingcon.check_state", "clingcon.refine_reasons",
-          "clingcon.refine_introduce", "clingcon.propagate_chain", "clingcon.split_all"}) {
+          "clingcon.add_order_clauses", "clingcon.propagate_hall", "clingcon.check_solution", "clingcon.check_state",
+          "clingcon.refine_reasons", "clingcon.refine_introduce", "clingcon.propagate_chain", "clingcon.split_all"}) {
         check(key, "no", "no");
         check(key, "yes", "yes");
         check(key, "false", "no");

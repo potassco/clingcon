@@ -67,11 +67,18 @@ class DistinctConstraintState final : public AbstractConstraintState {
     }
 
     //! Translate small enough distinct constraints to weight constraints.
+    //!
+    //! If Hall intervals should be propagated, constraints are replaced by
+    //! disjoint constraints with intervals of length one instead.
     [[nodiscard]] auto translate(Config const &config, Solver &solver, InitClauseCreator &cc, Additions &added)
         -> Translation override {
         // Note: The bounds of the elements might still stem from the previous
         // solve call because they are recalculated lazily.
         update_(solver);
+
+        if (config.propagate_hall && add_disjoint_(config, solver, added)) {
+            return Translation::remove;
+        }
 
         if (!estimate_(config.distinct_limit())) {
             return Translation::keep;
@@ -298,6 +305,39 @@ class DistinctConstraintState final : public AbstractConstraintState {
         auto var = add_sum_variable(config, solver, {elements.begin(), elements.end()}, elements.fixed(), domain,
                                     added.constraints);
         return {0, 1, var};
+    }
+
+    //! Add an equivalent disjoint constraint.
+    //!
+    //! Variables are introduced for terms that are not of form x+c or c.
+    //! Nothing is added if their values cannot be represented.
+    [[nodiscard]] auto add_disjoint_(Config const &config, Solver &solver, Additions &added) -> bool {
+        auto is_simple = [](DistinctElement const &element) -> bool {
+            return element.empty() || (element.size() == 1 && element.begin()->first == 1);
+        };
+        for (uint32_t idx = 0, end = constraint_.size(); idx != end; ++idx) {
+            auto [lower, upper] = assigned_[idx];
+            if (!is_simple(constraint_[idx]) && (lower < MIN_VAL || upper > MAX_VAL)) {
+                return false;
+            }
+        }
+        DisjointElementVec elements;
+        for (uint32_t idx = 0, end = constraint_.size(); idx != end; ++idx) {
+            auto const &element = constraint_[idx];
+            if (is_simple(element)) {
+                auto var = element.empty() ? INVALID_VAR : element.begin()->second;
+                elements.push_back({.weight = 1, .var = var, .offset = element.fixed()});
+            } else {
+                auto [lower, upper] = assigned_[idx];
+                IntervalSet<sum_t> values;
+                values.add(lower, upper + 1);
+                auto var = add_sum_variable(config, solver, {element.begin(), element.end()}, element.fixed(), values,
+                                            added.constraints);
+                elements.push_back({.weight = 1, .var = var, .offset = 0});
+            }
+        }
+        added.constraints.emplace_back(DisjointConstraint::create(constraint_.literal(), std::move(elements)));
+        return true;
     }
 
     //! Estimate the size of the translation in terms of the number of weight

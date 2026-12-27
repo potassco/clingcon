@@ -473,10 +473,11 @@ TEST_CASE_METHOD(Fixture, "nsum") {
 
 TEST_CASE_METHOD(Fixture, "propagation strength", "[solving]") {
     // solve without translation and return the number of choices
-    auto choices = [this](std::string const &str, bool satisfiable = true) -> double {
+    auto choices = [this](std::string const &str, bool satisfiable = true, bool hall = false) -> double {
         auto ctl = Clingo::Control{lib, {"0"}};
         auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
         prp.config() = make_config(0, 0, 0, 0, 0, DEFAULT_MIN_INT, DEFAULT_MAX_INT, true, false, false);
+        prp.config().propagate_hall = hall;
         ctl.parse_string(THEORY);
 
         auto prg = Clingo::AST::Program{lib};
@@ -510,6 +511,17 @@ TEST_CASE_METHOD(Fixture, "propagation strength", "[solving]") {
                     0);
             REQUIRE(choices("&dom{4..6}=x. &dom{5..5}=y. &dom{0..4}=z. &sum{ y; z } >= 9. " + std::string{distinct}) ==
                     0);
+        }
+    }
+    SECTION("distinct with Hall intervals") {
+        // there are fewer values than elements
+        REQUIRE(choices("&dom{1..4}=x(I) :- I=1..5. &distinct{ x(I) : I=1..5 }.", false, true) == 0);
+        REQUIRE(choices("&dom{1..4}=x(I) :- I=1..5. &distinct{ x(I) : I=1..5 }.", false) > 0);
+        // the first two elements occupy the values 1 and 2
+        for (auto const *distinct : {"&distinct{ x; y; z }.", "&distinct{ x+2; y+2; z+2 }.", "&distinct{ -x; -y; -z }.",
+                                     "&distinct{ 2*x; 2*y; 2*z }.", "&distinct{ x+x-x; y+z-z; z }."}) {
+            REQUIRE(choices("&dom{1..2}=x. &dom{1..2}=y. &dom{1..3}=z. &sum{ x } < y. " + std::string{distinct}, true,
+                            true) == 0);
         }
     }
     SECTION("disjoint") {

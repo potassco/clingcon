@@ -63,17 +63,22 @@ and to propagate.
 
 The constraint takes effect once elements have a fixed value, which is then
 removed from the bounds of the other elements. It does not detect right away
-that there are fewer values than elements. If values are scarce, try the
+that there are fewer values than elements.
+
+If values are scarce, try option `--propagate-hall`. Elements are then considered
+together. For example, if `x` and `y` both have domain `1..2`, no other element can
+take values `1` and `2`. This is more expensive but can save a lot of search. The
+option affects all `&distinct` constraints. To select individual ones, use the
 `&disjoint` constraint below with intervals of length one, which has the same
-solutions but considers all elements together:
+solutions:
 
 ```clingo
 &dom { 1..9 } = x(I) :- I = 1..9.
 &disjoint { x(I)@1 : I = 1..9 }.
 ```
 
-If there are few variables with small domains, the constraint is translated.
-Option `--translate-distinct` controls when this happens.
+Without the option, the constraint is translated if there are few variables with
+small domains. Option `--translate-distinct` controls when this happens.
 
 ## Disjoint
 

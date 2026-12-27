@@ -574,6 +574,10 @@ auto desc_order() {
                   "]");
 }
 
+auto desc_hall() {
+    return format("Propagate Hall intervals of distinct constraints [", flag_str(DEFAULT_PROPAGATE_HALL), "]");
+}
+
 auto desc_solution() {
     return format("Verify solutions [", flag_str(DEFAULT_CHECK_SOLUTION), "]");
 }
@@ -670,6 +674,7 @@ struct clingcon_theory {
             cnf.add("clingcon.refine_reasons", desc_reasons(), ConfigReason{theory_cfg});
             cnf.add("clingcon.refine_introduce", desc_introduce(), ConfigIntroduce{theory_cfg});
             cnf.add("clingcon.propagate_chain", desc_chain(), ConfigChain{theory_cfg});
+            cnf.add("clingcon.propagate_hall", desc_hall(), ConfigRef{theory_cfg.propagate_hall});
             cnf.add("clingcon.propagate_domains", desc_domains(), ConfigDomains{theory_cfg});
             cnf.add("clingcon.split_sums", desc_split_sums(), ConfigSplitSums{theory_cfg});
             cnf.add("clingcon.detect_cycles", desc_cycles(), ConfigCycles{theory_cfg});
@@ -828,6 +833,7 @@ struct clingcon_theory {
             opts.add(group, "refine-reasons", desc_reasons(), parser_thread(ConfigReason{config}), true);
             opts.add(group, "refine-introduce", desc_introduce(), parser_thread(ConfigIntroduce{config}), true);
             opts.add(group, "propagate-chain", desc_chain(), parser_thread(ConfigChain{config}), true);
+            opts.add_flag(group, "propagate-hall", desc_hall(), config.propagate_hall);
             opts.add(group, "propagate-domains", desc_domains(), parser(ConfigDomains{config}), false, "<n>");
             opts.add(group, "split-sums", desc_split_sums(), parser(ConfigSplitSums{config}), false, "<n>");
             opts.add(group, "detect-cycles", desc_cycles(), parser(ConfigCycles{config}), false, "<n>");
