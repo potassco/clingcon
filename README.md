@@ -1,152 +1,52 @@
-# Clingcon
+# clingcon
 
-![clingcon CI tests](https://github.com/potassco/clingcon/workflows/tests/badge.svg)
+[![CI](https://github.com/potassco/clingcon/actions/workflows/test.yml/badge.svg?branch=wip-20)](https://github.com/potassco/clingcon/actions/workflows/test.yml)
 
-Clingcon is an answer set solver for constraint logic programs building upon
-the answer set solver [clingo]. It extends the high-level modeling language of
-ASP with constraints over finite domain integer variables.
+*clingcon* extends the answer set solver [clingo] with constraints over integer
+variables. Constraints are written as theory atoms and can be freely combined
+with rules, choices, and conditions. For example, the following program
+schedules three tasks on a machine such that they are completed as early as
+possible:
 
-The latest source release is available under the [releases][release] tab.
-Binary packages can be installed using on of the following package managers:
+```
+task(a,3). task(b,2). task(c,4).
 
-- Packages for a wide range of platforms are available on [Anaconda][conda]
-- Ubuntu users can install packages from our [Ubuntu PPA][ubuntu]
-- Clingcon's Python module is available on [PyPI][pypi]
+&dom { 0..20 } = start(T) :- task(T,_).
+&disjoint { start(T)@D : task(T,D) }.
+&sum { start(T); D } <= end :- task(T,D).
+&minimize { end }.
+```
 
-## Building a release version with conda
+## Documentation
 
-    conda create -n clingcon -c potassco/label/dev -c conda-forge \
-          clingo ninja cmake cxx-compiler
-    conda activate clingcon
-    cmake -G Ninja \
-          -Bbuild/release \
-          -H. \
-          -DCMAKE_BUILD_TYPE=Release \
-          -DCMAKE_INSTALL_PREFIX="${CONDA_PREFIX}" \
-          -DCMAKE_INSTALL_LIBDIR=lib \
-          -DCLINGCON_MANAGE_RPATH=Off
-    cmake --build build/release --target install
-    clingcon --version
+The documentation is available at <https://docs.potassco.org/clingcon/>:
 
-## Python scripts and incremental solving
+- [Installation](https://docs.potassco.org/clingcon/use/installation/)
+- [Quick start](https://docs.potassco.org/clingcon/use/quick-start/)
+- [Language](https://docs.potassco.org/clingcon/language/)
+- [Solving and tuning](https://docs.potassco.org/clingcon/solving/)
+- [Examples](https://docs.potassco.org/clingcon/examples/)
+- [Development](https://docs.potassco.org/clingcon/community/development/)
+- [Changes](https://docs.potassco.org/clingcon/community/changes/)
 
-If *clingo* has been built with Python support, programs can contain
-`#script (python)` blocks. Functions defined there can be called during
-grounding and a `main` function can be used to control grounding and solving.
-For example, the following program is solved twice:
+It covers the development version based on *clingo* 6.
 
-    #script (python)
-    def main(lib, ctl):
-        ctl.ground()
-        ctl.solve()
-        ctl.ground([("step", [])])
-        ctl.solve()
-    #end.
+## Installation
 
-    &sum { x } <= 10.
-    &maximize { x }.
+Packages of the latest release are available from the following channels:
 
-    #program step.
-    &sum { x } <= 5.
+- <https://anaconda.org/conda-forge/clingcon>
+- <https://anaconda.org/potassco/clingcon>
+- <https://pypi.org/project/clingcon/>
+- <https://launchpad.net/~potassco/+archive/ubuntu/stable>
 
-The theory is prepared and receives models and statistics automatically. The
-incremental mode (`#include <incmode>.`) is supported, too. The `pyclingcon`
-command of the Python package works like `clingcon` and always supports scripts.
+See the [installation page][installation] for packages of the development
+version and for building from source.
 
-## Elements and conditions
+## License
 
-Unlike in clingo's aggregates, each element of a theory atom counts, even if it
-is equal to another one. The same holds for the ground instances of an element.
-For example, given facts `p(1..2)`, the following constraints are equivalent:
+*clingcon* is distributed under the [MIT license][license].
 
-    &sum { x; x } = 2.
-    &sum { x : p(X) } = 2.
-    &sum { 2*x } = 2.
-
-Elements of `&sum` constraints and objectives can have conditions that are not
-facts. Such elements contribute nothing if their condition is false:
-
-    { p(1..2) }.
-    &sum { X*x : p(X) } <= 10.
-
-## Heuristic directives
-
-With option `--order-heuristic=directives`, clingcon follows directives that
-suggest which variables to decide on and which values to try first. They only
-affect the search and never the solutions:
-
-    &heuristic { start(T) : task(T) } = min.
-
-This directive leaves the selection of variables to the solver but tries small
-values first. This is a good way to start. The following guards are available:
-
-| Guard              | Values to try first                                     |
-| ------------------ | ------------------------------------------------------- |
-| `= min`, `= max`   | the smallest or largest value                           |
-| `<= mid`, `>= mid` | the lower or upper half of the domain                   |
-| `= n`              | the values closest to integer `n`                       |
-| none               | just select the variable and split its domain in half   |
-
-Variables can be followed by keys to determine the order in which to decide on
-them:
-
-    &heuristic { start(T), min, -D : dur(T,D) } = min.
-
-This directive first selects the task that can start earliest and prefers longer
-ones in case of a tie. Keys are compared from left to right preferring small
-values. They are either integers, `size` (the number of remaining values), or
-`min` and `max` (the smallest and largest remaining value). A minus reverses the
-order. Remaining ties are broken by comparing the names of variables. Decisions
-on variables with keys are made before all other ones. This can lead to good
-solutions quickly but can also slow down the search considerably.
-
-A level can be assigned to variables, as in `start(T)@2, min`. Higher levels are
-considered first and the default level is zero. All variables with keys on the
-same level must have the same kinds of keys. Among directives without keys for
-the same variable, the one with the highest level is used.
-
-Directives can have conditions and rule bodies. They are followed as long as both
-are true. For example, the search can start from a known solution:
-
-    &heuristic { start(T)@1, 0 } = S :- known(T,S).
-
-The guards are only followed exactly for variables with keys. For other ones,
-values can only be selected as far as the solver already distinguishes them.
-Furthermore, directives for variables that do not occur in constraints are
-ignored without a warning.
-
-## Development
-
-The Makefile is meant for development. It is also possible to create a compile
-database to use with linting plugins.
-
-    conda install -n clingcon -c conda-forge -c programfan \
-          compdb libcxx clang-tools
-    conda activate clingcon
-    make compdb
-
-With this, plugins like [vim-ale] should be able to lint the source code while
-editing.
-
-### Profiling
-
-The makefile enables easy setup of profiling. To profile, use
-
-    make BUILD_TYPE=profile
-    ./build/profile/bin/clingcon <options>
-
-To visualize the callgraph, use
-
-    pprof --gv ./build/profile/bin/clingcon clingcon.solve.prof
-
-To browse the profiling data, use
-
-    pprof --callgrind ./build/profile/bin/clingcon clingcon.solve.prof > clingcon.solve.out
-    kcachegrind clingcon.solve.out
-
-[vim-ale]: https://github.com/dense-analysis/ale/
-[release]: https://github.com/potassco/clingcon/releases/
-[clingo]: https://github.com/potassco/clingo/
-[conda]: https://anaconda.org/conda-forge/clingcon/
-[pypi]: https://pypi.org/project/clingcon/
-[ubuntu]: https://launchpad.net/~potassco/
+[clingo]: https://potassco.org/clingo/
+[installation]: https://docs.potassco.org/clingcon/use/installation/
+[license]: https://github.com/potassco/clingcon/blob/wip-20/LICENSE.md

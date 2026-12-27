@@ -45,6 +45,16 @@ The repository uses [pre-commit] to check formatting and to run linters:
 pre-commit run --all-files
 ```
 
+## Editor Support
+
+CMake writes a compilation database for editors and language servers if
+configured with `-DCMAKE_EXPORT_COMPILE_COMMANDS=On`. With [compdb] installed,
+the makefile creates one in the root directory that also covers headers:
+
+```console
+make compdb
+```
+
 ## Profiling
 
 To profile, install [gperftools] and use the makefile to create a build with
@@ -76,6 +86,7 @@ zensical serve
 ```
 
 [CMake]: https://cmake.org
+[compdb]: https://github.com/Sarcasm/compdb
 [gperftools]: https://gperftools.github.io/gperftools/cpuprofile.html
 [pre-commit]: https://pre-commit.com
 [Zensical]: https://zensical.org

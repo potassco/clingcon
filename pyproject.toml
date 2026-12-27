@@ -33,7 +33,7 @@ keywords = [
 [project.urls]
 Homepage = "https://potassco.org"
 Repository = "https://github.com/potassco/clingcon"
-Documentation = "https://github.com/potassco/guide"
+Documentation = "https://docs.potassco.org/clingcon/"
 
 [project.scripts]
 pyclingcon = "clingcon:_pyclingcon"
