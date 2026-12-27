@@ -561,6 +561,20 @@ class Solver {
         return temp_reason_;
     }
 
+    //! An element of a sum whose lower bound can be part of a reason.
+    struct ReasonTerm {
+        val_t co;       //!< coefficient of the variable
+        var_t var;      //!< variable with a bound larger than the initial one
+        sum_t cost;     //!< how much the bound contributes to the sum
+        uint32_t level; //!< decision level on which the bound became true
+    };
+
+    //! Get temporary terms valid until the next call to this function.
+    [[nodiscard]] auto temp_terms() -> std::vector<ReasonTerm> & {
+        temp_terms_.clear();
+        return temp_terms_;
+    }
+
     //! Get the solver's statistics.
     [[nodiscard]] auto statistics() const -> SolverStatistics const & { return stats_; }
 
@@ -915,6 +929,8 @@ class Solver {
     std::vector<std::pair<val_t, AbstractConstraintState *>> undo_watches_;
     //! Reason vector to avoid unnecessary allocations.
     std::vector<lit_t> temp_reason_;
+    //! Term vector to avoid unnecessary allocations.
+    std::vector<ReasonTerm> temp_terms_;
     //! Offset to speed up Solver::check_full.
     uint32_t split_last_{0};
     //! Offset to speed up Solver::simplify.

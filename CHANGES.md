@@ -28,6 +28,7 @@
 - restrict domains using equalities, as in `&sum { x } = 457*b` (`--propagate-domains`)
 - add option `--split-sums` to split long sum constraints using variables for partial sums, which can speed up knapsack-like problems (off by default)
 - avoid enumerating domains of variables for equalities in bodies (#95)
+- drop unnecessary literals from reasons of sum constraints, which can speed up knapsack-like problems (`--refine-reasons`)
 - detect cycles of sum constraints that tighten each other's bounds in small steps (`--detect-cycles`, reported as `Cycles` in the statistics)
 - prefer values with small costs for variables in objectives and optionally also follow constraints (`--sign-opt`)
 - select `--enum-mode=user` in the `clingcon` application when optimizing, which often speeds up the search for objectives that are not translated

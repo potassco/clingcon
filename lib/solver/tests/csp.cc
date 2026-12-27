@@ -539,6 +539,37 @@ TEST_CASE_METHOD(Fixture, "statistics", "[solving]") {
     REQUIRE(count("unsat") == std::pair{0.0, 1.0});
 }
 
+TEST_CASE_METHOD(Fixture, "short reasons", "[solving]") {
+    // Note: The bound of y implies that z is zero. The one of x, which is set
+    // first, is not needed because there is enough slack.
+    std::string const str = "{ a; b }. #heuristic a. [2,true] #heuristic b. [1,true] "
+                            "&dom{ 0..1 } = x. &dom{ 0..1 } = y. &dom{ 0..1 } = z. "
+                            "&sum{ x } >= 1 :- a. &sum{ y } >= 1 :- b. ";
+    auto refined = [&](std::string const &sum, bool refine) -> double {
+        auto ctl = Clingo::Control{lib, {"1", "--heuristic=Domain", "--rand-freq=0"}};
+        auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
+        prp.config() = make_config(0, 0, 0, 0, 0, 0, 1, true, false, false);
+        prp.config().set_refine_reasons(refine);
+        ctl.parse_string(THEORY);
+        auto prg = Clingo::AST::Program{lib};
+        auto state = RewriteState{};
+        Clingo::AST::parse(lib, str + sum, [&](auto const &stm) -> auto {
+            transform(lib, stm, state, [&](Clingo::AST::Node const &stm) -> auto { prg.add(stm); }, true);
+        });
+        ctl.join(prg);
+        ctl.ground();
+        auto hnd = SolveEventHandler{prp};
+        REQUIRE(ctl.solve({}, std::ref(hnd)).satisfiable());
+        REQUIRE(hnd.models == S({"a b x=1 y=1 z=0"}));
+        return ctl.stats()["user_step"]["Clingcon"]["Thread"][0]["Refined reason"].value();
+    };
+    REQUIRE(refined("&sum{ x; 5*y; 5*z } <= 7.", true) == 1);
+    REQUIRE(refined("&sum{ -x; -5*y; -5*z } >= -7.", true) == 1);
+    REQUIRE(refined("&sum{ x; 5*y; 5*z } <= 7.", false) == 0);
+    // there is not enough slack
+    REQUIRE(refined("&sum{ x; 5*y; 5*z } <= 10. &sum{ x; y; z } <= 2.", true) == 0);
+}
+
 TEST_CASE_METHOD(Fixture, "priorities", "[solving]") {
     // Note: The fixture compares translated and untranslated objectives.
     std::string const base = "&dom{0..5} = x. &dom{0..5} = y. &sum{ x; y } >= 4. ";

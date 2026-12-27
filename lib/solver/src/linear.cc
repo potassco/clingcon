@@ -32,6 +32,7 @@
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <tuple>
 
 namespace Clingcon {
 
@@ -109,6 +110,12 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     [[nodiscard]] static auto add_reason_(Solver &solver, AbstractClauseCreator &cc, E const &elements, S slack,
                                           std::vector<lit_t> &reason, var_t ignore = INVALID_VAR) -> bool {
         assert(is_negative(slack));
+        if constexpr (std::is_same_v<S, sum_t>) {
+            // Note: There is nothing to refine if the slack is -1.
+            if (slack < -1 && solver.config().refine_reasons() && cc.assignment().decision_level() > 0) {
+                return add_short_reason_(solver, cc, elements, slack, reason, ignore);
+            }
+        }
         for (auto [co, var] : elements) {
             if (var != ignore && !add_literal_(solver, cc, slack, var, co, reason)) {
                 return false;
@@ -120,6 +127,48 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     T &constraint_; // NOLINT
 
   private:
+    //! Add literals explaining why the lower bound of the sum over the given
+    //! elements is too large without unnecessary literals.
+    //!
+    //! Each literal increases the lower bound of the sum by some cost. The
+    //! slack is first used to drop literals. What remains is used to refine
+    //! the other ones.
+    //!
+    //! Literals from later decision levels are dropped first and, among them,
+    //! the ones with the smallest costs. Just considering costs drops more
+    //! literals but turned out to be worse on some benchmarks.
+    template <class E>
+    [[nodiscard]] static auto add_short_reason_(Solver &solver, AbstractClauseCreator &cc, E const &elements,
+                                                sum_t slack, std::vector<lit_t> &reason, var_t ignore) -> bool {
+        auto ass = cc.assignment();
+        auto &terms = solver.temp_terms();
+        for (auto [co, var] : elements) {
+            if (var == ignore) {
+                continue;
+            }
+            with_view(solver.var_state(var), co, [&, co = co, var = var](auto view, sum_t view_co) -> void {
+                if (view.lower() > view.min()) {
+                    auto lit = view.get_literal(solver, cc, view.lower() - 1);
+                    auto cost = view_co * (static_cast<sum_t>(view.lower()) - view.min());
+                    terms.push_back({co, var, cost, ass.level(lit)});
+                }
+            });
+        }
+        std::ranges::sort(terms, [](auto const &a, auto const &b) -> bool {
+            return std::tie(b.level, a.cost, a.var) < std::tie(a.level, b.cost, b.var);
+        });
+        for (auto &term : terms) {
+            if (slack + term.cost < 0) {
+                slack += term.cost;
+                term.cost = 0;
+                ++solver.statistics().refined_reason;
+            }
+        }
+        return std::ranges::all_of(terms, [&](auto const &term) -> bool {
+            return term.cost == 0 || add_literal_(solver, cc, slack, term.var, term.co, reason);
+        });
+    }
+
     //! Propagate the upper bound of the given element.
     //!
     //! Returns whether the bound has been tightened or nothing if propagation
@@ -269,9 +318,9 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
         // The literal can be dropped if the initial bound is enough.
         //
         // Note: This is important for multiple levels because variables on
-        // lower levels are often irrelevant. There was no measurable benefit
-        // for sums over integers.
-        if (!std::is_same_v<S, sum_t> && value == view.min()) {
+        // lower levels are often irrelevant. For sums over integers, such
+        // literals have already been dropped.
+        if (value == view.min()) {
             ++solver.statistics().refined_reason;
             add_multiple(slack, co, current - value);
             assert(is_negative(slack));
