@@ -100,7 +100,7 @@ class Solver::Level {
         // inactive constraints are not updated once their watches have been
         // removed. Hence, they must not be propagated.
         if (!cs.marked_inactive() && !cs.mark_todo(true)) {
-            solver.todo_.emplace_back(&cs);
+            solver.todo_.push(cs);
         }
     }
 
@@ -138,9 +138,6 @@ class Solver::Level {
         solver.removed_var_watches_.resize(removed_var_watches_offset_);
 
         // clear remaining todo items
-        for (auto *cs : solver.todo_) {
-            cs->mark_todo(false);
-        }
         solver.todo_.clear();
     }
 
@@ -153,7 +150,7 @@ class Solver::Level {
             erase_if(watches, [&](auto const &watch) -> bool { return in_removed(*watch.second); });
         }
         erase_if(solver.inactive_, [&](auto *cs) -> bool { return in_removed(*cs); });
-        erase_if(solver.todo_, [&](auto *cs) -> bool { return in_removed(*cs); });
+        solver.todo_.erase_if(in_removed);
     }
 
     //! Copy the given level.
@@ -190,10 +187,10 @@ class Solver::Level {
         }
 
         // copy todo queue
-        solver.todo_.clear();
-        solver.todo_.reserve(master.todo_.size());
-        for (auto const &cs : master.todo_) {
-            solver.todo_.emplace_back(&solver.constraint_state(cs->constraint()));
+        // Note: The marks have already been copied together with the states.
+        solver.todo_ = {};
+        for (auto *cs : master.todo_.states()) {
+            solver.todo_.push(solver.constraint_state(cs->constraint()));
         }
     }
 
@@ -723,6 +720,17 @@ auto Solver::update_domain_(AbstractClauseCreator &cc, lit_t lit) -> bool {
                            : update_bound_<true>(lvl, cc, olit.var(), lit, olit.value(), olit.prev());
 }
 
+auto Solver::update_bound(AbstractClauseCreator &cc, lit_t lit) -> bool {
+    // Note: On the top level, bounds are updated by integrating facts.
+    // Furthermore, clauses can be added on levels that have not been propagated
+    // yet. In this case, bounds must not be changed.
+    auto ass = cc.assignment();
+    if (ass.decision_level() == 0 || ass.decision_level() != level_().level() || !ass.is_true(lit)) {
+        return true;
+    }
+    return update_domain_(cc, lit);
+}
+
 auto Solver::check(AbstractClauseCreator &cc, bool check_state) -> bool {
     Timer timer(stats_.time_check);
 
@@ -748,34 +756,23 @@ auto Solver::check(AbstractClauseCreator &cc, bool check_state) -> bool {
             return false;
         }
 
-        // update the bounds of the constraints and enqueue affected ones
-        for (auto *changes : {&upper_changes_, &lower_changes_}) {
-            for (auto var : changes->changed) {
-                lvl.update_constraints_(*this, var, !changes->upper);
-                directives_.mark_changed(var);
-            }
-            clear_changed_(*changes);
-        }
-
         // propagate affected constraints
-        // Note: As above, constraints that have not been propagated are kept if
+        //
+        // Note: Constraints that have not been propagated are kept if
         // propagation fails. On higher levels, they are removed when
         // backtracking. A failed constraint can already be inactive. It must not
         // be propagated on higher levels because its watches are removed.
-        auto propagate = [&](AbstractConstraintState *cs) -> bool {
-            if (ass.is_false(cs->constraint().literal())) {
-                lvl.mark_inactive(*this, *cs);
-            } else if (!cs->removable(lvl.level()) && !cs->propagate(*this, cc)) {
+        enqueue_changed_();
+        while (!todo_.empty()) {
+            auto &cs = todo_.front();
+            if (ass.is_false(cs.constraint().literal())) {
+                lvl.mark_inactive(*this, cs);
+            } else if (!cs.removable(lvl.level()) && !cs.propagate(*this, cc)) {
                 return false;
             }
-            cs->mark_todo(false);
-            return true;
-        };
-        auto it = std::ranges::find_if_not(todo_, propagate);
-        auto ret = it == todo_.end();
-        todo_.erase(todo_.begin(), it);
-        if (!ret) {
-            return false;
+            cs.mark_todo(false);
+            todo_.pop();
+            enqueue_changed_();
         }
         if (factmap_.empty()) {
             if (check_state) {
@@ -1015,6 +1012,17 @@ auto Solver::restrict_domain(AbstractClauseCreator &cc, VarState &vs, IntervalSe
     return true;
 }
 
+void Solver::enqueue_changed_() {
+    auto &lvl = level_();
+    for (auto *changes : {&upper_changes_, &lower_changes_}) {
+        for (auto var : changes->changed) {
+            lvl.update_constraints_(*this, var, !changes->upper);
+            directives_.mark_changed(var);
+        }
+        clear_changed_(*changes);
+    }
+}
+
 void Solver::clear_changed_(BoundChanges &changes) {
     for (auto var : changes.changed) {
         changes.bound(var_state(var)).mark_changed(false);
@@ -1184,7 +1192,8 @@ void Solver::check_state_() {
 
     // check that the marks of constraints match the lists containing them
     std::unordered_set<AbstractConstraintState const *> inactive{inactive_.begin(), inactive_.end()};
-    std::unordered_set<AbstractConstraintState const *> todo{todo_.begin(), todo_.end()};
+    auto const states = todo_.states();
+    std::unordered_set<AbstractConstraintState const *> todo{states.begin(), states.end()};
     size_t num_inactive = 0;
     size_t num_todo = 0;
     for (auto const &[constraint, cs] : c2cs_) {
@@ -1194,7 +1203,7 @@ void Solver::check_state_() {
         num_todo += cs->marked_todo() ? 1 : 0;
     }
     require(num_inactive == inactive_.size(), "invalid list of inactive constraints");
-    require(num_todo == todo_.size(), "invalid list of enqueued constraints");
+    require(num_todo == states.size(), "invalid list of enqueued constraints");
 
     if (!factmap_.empty()) {
         return;

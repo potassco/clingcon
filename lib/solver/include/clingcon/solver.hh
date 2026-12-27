@@ -35,7 +35,10 @@
 #include <clingcon/statistics.hh>
 #include <clingcon/types.hh>
 
+#include <array>
+#include <bit>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <span>
@@ -156,6 +159,12 @@ class AbstractConstraintState {
     //! @name Functions to Manage Todo Sets
     //! @{
 
+    //! Get the number of elements to consider when propagating the constraint.
+    //!
+    //! Constraints with fewer elements are propagated earlier. By default,
+    //! constraints are propagated last.
+    [[nodiscard]] virtual auto propagation_size() const -> size_t { return std::numeric_limits<size_t>::max(); }
+
     //! Mark the constraint state as todo item and return the previous mark.
     auto mark_todo(bool todo) -> bool { return std::exchange(todo_, todo); }
     //! Returns true if the constraint is marked as todo item.
@@ -195,6 +204,86 @@ class AbstractConstraintState {
 template <class T> void Destroy::operator()(T *x) const {
     x->destroy();
 }
+
+//! Queue of constraint states to propagate.
+//!
+//! Short constraints are cheap to propagate and result in short clauses.
+//! Hence, they come first. The size is only considered roughly, though, by
+//! rounding it up to a power of two. States with a similar size are propagated
+//! in the order they have been added. Sorting by the exact size turned out to
+//! be bad for problems with sums of similar lengths, like knapsack problems.
+//!
+//! The queue does not add marks to constraint states.
+class TodoQueue {
+  public:
+    //! Check if there are no states in the queue.
+    [[nodiscard]] auto empty() const -> bool { return used_ == 0; }
+    //! Append a state.
+    void push(AbstractConstraintState &cs) {
+        auto idx = index_(cs.propagation_size());
+        buckets_[idx].states.emplace_back(&cs);
+        used_ |= uint64_t{1} << idx;
+    }
+    //! Get the state to propagate next.
+    [[nodiscard]] auto front() const -> AbstractConstraintState & {
+        assert(!empty());
+        auto const &[states, offset] = buckets_[std::countr_zero(used_)];
+        return *states[offset];
+    }
+    //! Remove the state to propagate next.
+    void pop() {
+        assert(!empty());
+        auto idx = std::countr_zero(used_);
+        if (auto &[states, offset] = buckets_[idx]; ++offset == states.size()) {
+            reset_(idx);
+        }
+    }
+    //! Remove all states and their marks.
+    void clear() {
+        while (!empty()) {
+            front().mark_todo(false);
+            pop();
+        }
+    }
+    //! Remove all states satisfying the predicate.
+    template <class P> void erase_if(P pred) {
+        for (auto *cs : std::exchange(*this, {}).states()) {
+            if (!pred(*cs)) {
+                push(*cs);
+            }
+        }
+    }
+    //! Get all states in the order they are propagated.
+    [[nodiscard]] auto states() const -> std::vector<AbstractConstraintState *> {
+        std::vector<AbstractConstraintState *> res;
+        for (auto const &[states, offset] : buckets_) {
+            res.insert(res.end(), states.begin() + static_cast<ptrdiff_t>(offset), states.end());
+        }
+        return res;
+    }
+
+  private:
+    //! States with a similar size.
+    struct Bucket {
+        std::vector<AbstractConstraintState *> states; //!< the states including already removed ones
+        size_t offset{0};                              //!< the offset of the first state
+    };
+    static constexpr size_t NUM_BUCKETS = 64;
+
+    //! Get the index of the bucket for states with the given size.
+    static auto index_(size_t size) -> size_t {
+        return std::min<size_t>(size > 2 ? std::bit_width(size - 1) : 0, NUM_BUCKETS - 1);
+    }
+    //! Make the bucket with the given index empty.
+    void reset_(size_t idx) {
+        buckets_[idx].states.clear();
+        buckets_[idx].offset = 0;
+        used_ &= ~(uint64_t{1} << idx);
+    }
+
+    std::array<Bucket, NUM_BUCKETS> buckets_; //!< states grouped by size
+    uint64_t used_{0};                        //!< bitset of non-empty buckets
+};
 
 //! A lower or upper bound of a variable together with its values on lower
 //! levels.
@@ -774,6 +863,14 @@ class Solver {
     //! variables are adjusted according to the truth of order literals.
     [[nodiscard]] auto propagate(AbstractClauseCreator &cc, Clingo::SolverLiteralSpan changes) -> bool;
 
+    //! Update the bounds of a variable after a constraint propagated the given
+    //! order literal.
+    //!
+    //! This way, the constraints propagated next consider the bound. Otherwise,
+    //! bounds are only updated by the next call to Solver::propagate. Returns
+    //! false if propagation fails.
+    [[nodiscard]] auto update_bound(AbstractClauseCreator &cc, lit_t lit) -> bool;
+
     //! This functions propagates facts that have not been integrated on the
     //! current level and propagates constraints gathered during Solver::propagate.
     [[nodiscard]] auto check(AbstractClauseCreator &cc, bool check_state) -> bool;
@@ -857,6 +954,9 @@ class Solver {
     //! facts.
     void check_state_();
 
+    //! Enqueue the constraints affected by changed bounds.
+    void enqueue_changed_();
+
     //! Clear the variables with changed bounds and their marks.
     void clear_changed_(BoundChanges &changes);
 
@@ -913,7 +1013,7 @@ class Solver {
     //! Changes to the upper bounds of variables.
     BoundChanges upper_changes_{.upper = true, .changed = {}, .undo = {}};
     //! Set of constraint states to propagate.
-    std::vector<AbstractConstraintState *> todo_;
+    TodoQueue todo_;
     //! Map from literals to corresponding constraint states.
     //!
     //! Note: A lot of constraints can share the true literal. In a multimap,

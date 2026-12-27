@@ -102,6 +102,59 @@ TEST_CASE("varstate", "[varstate]") { // NOLINT
     }
 }
 
+TEST_CASE("todo queue", "[solver]") {
+    // sums over the given number of variables
+    auto constraints = std::vector<UniqueConstraint>{};
+    auto states = std::vector<UniqueConstraintState>{};
+    auto add = [&](val_t n) -> AbstractConstraintState & {
+        auto elements = CoVarVec{};
+        for (val_t i = 0; i != n; ++i) {
+            elements.emplace_back(1, i);
+        }
+        constraints.emplace_back(SumConstraint::create(TRUE_LIT, 0, elements, false));
+        return *states.emplace_back(constraints.back()->create_state());
+    };
+    auto &c9 = add(9);
+    auto &c4 = add(4);
+    auto &c3 = add(3);
+    auto &c2 = add(2);
+    auto &c1 = add(1);
+    auto &c5 = add(5);
+    auto &c8 = add(8);
+
+    auto queue = TodoQueue{};
+    using States = std::vector<AbstractConstraintState *>;
+    auto push = [&queue](std::initializer_list<AbstractConstraintState *> states) -> void {
+        for (auto *cs : states) {
+            cs->mark_todo(true);
+            queue.push(*cs);
+        }
+    };
+    REQUIRE(queue.empty());
+
+    // states with similar sizes keep their order
+    push({&c9, &c4, &c3, &c2, &c1, &c8, &c5});
+    REQUIRE(!queue.empty());
+    REQUIRE(queue.states() == States{&c2, &c1, &c4, &c3, &c8, &c5, &c9});
+    REQUIRE(&queue.front() == &c2);
+    queue.pop();
+    queue.pop();
+    queue.pop();
+    REQUIRE(&queue.front() == &c3);
+
+    // smaller states are inserted before the current one
+    push({&c4, &c2});
+    REQUIRE(queue.states() == States{&c2, &c3, &c4, &c8, &c5, &c9});
+
+    queue.erase_if([&](auto const &cs) -> bool { return &cs == &c3 || &cs == &c9; });
+    REQUIRE(queue.states() == States{&c2, &c4, &c8, &c5});
+
+    queue.clear();
+    REQUIRE(queue.empty());
+    REQUIRE(queue.states().empty());
+    REQUIRE(!c5.marked_todo());
+}
+
 TEST_CASE("check solution", "[solver]") {
     auto config = Config{};
     auto stats = SolverStatistics{};

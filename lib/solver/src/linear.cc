@@ -226,6 +226,9 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
 
         // Literals might not be propagated on level 0.
         assert(ass.is_true(lit) || ass.decision_level() == 0);
+        if (!solver.update_bound(cc, lit)) {
+            return std::nullopt;
+        }
         return true;
     }
 
@@ -337,9 +340,9 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
             assert(is_negative(slack));
             current = view.next(olit->second);
             // Note: The literal might have been introduced and made true
-            // during constraint propagation.
+            // during constraint propagation. Furthermore, it can be unassigned
+            // if the bound has just been updated by another constraint.
             if (!ass.is_false(olit->first)) {
-                assert(ass.is_true(olit->first));
                 ret = cc.add_clause(std::to_array({lit, -olit->first}));
             }
             lit = olit->first;
@@ -370,6 +373,8 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
 class SumConstraintState final : public LinearConstraintState<SumConstraint> {
   public:
     using LinearConstraintState::LinearConstraintState;
+
+    [[nodiscard]] auto propagation_size() const -> size_t override { return constraint_.size(); }
 
     void attach(Solver &solver) override {
         for (auto [co, var] : constraint_) {
