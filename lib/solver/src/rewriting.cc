@@ -25,7 +25,6 @@
 #include "clingcon/rewriting.hh"
 #include "clingcon/types.hh"
 
-#include <cassert>
 #include <optional>
 #include <set>
 #include <span>
@@ -161,7 +160,6 @@ auto tag_terms(Clingo::Library const &lib, Clingo::AST::Node const &ast, std::st
     };
     if (ast.type() == NodeType::term_symbolic) {
         auto term = ast.symbol(Attribute::symbol);
-        assert(term.match("diff", 0));
         auto sym = Clingo::Function(lib, tag_string(term.name()), {});
         return Node::create<NodeType::term_symbolic>(lib, ast.location(Attribute::location), sym);
     }

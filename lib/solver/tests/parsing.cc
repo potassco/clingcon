@@ -404,6 +404,33 @@ TEST_CASE_METHOD(Fixture, "parsing precedence") {
     REQUIRE(parse("&minimize { x@ - 2**2 }.") == "#minimize { 1*x@-4 }.");
 }
 
+TEST_CASE_METHOD(Fixture, "transform symbolic names") {
+    // names of theory atoms are only represented by symbols if created via the API
+    using namespace Clingo::AST;
+    auto oss = std::ostringstream{};
+    auto state = Clingcon::RewriteState{};
+    Clingo::AST::parse(lib, "&sum { x } <= 0.", [&](Node const &stm) -> void {
+        if (stm.type() != NodeType::statement_rule) {
+            return;
+        }
+        auto atom = stm.node(Attribute::head);
+        auto name = Node::create<NodeType::term_symbolic>(lib, atom.location(Attribute::location),
+                                                          Clingo::Function(lib, "sum", {}));
+        auto head = atom.update<NodeType::head_theory_atom>(lib, [&]<Attribute Attr>() -> auto {
+            if constexpr (Attr == Attribute::name) {
+                return name;
+            }
+        });
+        auto rule = stm.update<NodeType::statement_rule>(lib, [&]<Attribute Attr>() -> auto {
+            if constexpr (Attr == Attribute::head) {
+                return head;
+            }
+        });
+        Clingcon::transform(lib, rule, state, [&](Node const &stm) -> void { oss << stm.to_string(); }, true);
+    });
+    REQUIRE(oss.str() == "&__sum_h { x } <= 0.");
+}
+
 TEST_CASE_METHOD(Fixture, "parsing strings") {
     for (auto const *str : {R"("")", R"("a b")", R"("a\"b\\c\nd\te")"}) {
         auto expected = std::string{"2 -> 1*"} + str + " <= 0.";
