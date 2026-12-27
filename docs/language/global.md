@@ -23,10 +23,10 @@ The `&distinct` constraint ensures that all its elements have different values:
 $ clingcon distinct.lp 0
 Answer: 1
 Assignment:
-x(1)=3 x(2)=2 x(3)=1
+x(1)=2 x(2)=1 x(3)=3
 Answer: 2
 Assignment:
-x(1)=2 x(2)=1 x(3)=3
+x(1)=3 x(2)=2 x(3)=1
 Answer: 3
 Assignment:
 x(1)=3 x(2)=1 x(3)=2
@@ -99,10 +99,10 @@ Assignment:
 a=3 b=0
 Answer: 2
 Assignment:
-a=1 b=3
+a=0 b=2
 Answer: 3
 Assignment:
-a=0 b=2
+a=1 b=3
 Answer: 4
 Assignment:
 a=0 b=3

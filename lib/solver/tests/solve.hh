@@ -109,6 +109,7 @@ inline auto make_config(double weight_constraint_ratio, uint64_t clause_limit_to
     cfg.set_cycle_limit(1);
 
     cfg.set_weight_constraint_ratio(weight_constraint_ratio);
+    cfg.set_prefer_clause_limit(0);
     cfg.set_clause_limit_total(clause_limit_total);
     cfg.set_clause_limit(clause_limit);
     cfg.set_distinct_limit(distinct_limit);

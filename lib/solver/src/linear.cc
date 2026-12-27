@@ -449,25 +449,29 @@ class SumConstraintState final : public LinearConstraintState<SumConstraint> {
         // Note: otherwise propagation is broken
         assert(lower >= 0);
 
-        auto fits_clauses = [&]() -> bool {
+        auto fits_clauses = [&](uint64_t limit) -> bool {
             return cc.statistics().translate_clauses < config.clause_limit_total() &&
-                   clause_estimate_(solver, lower, upper, config.clause_limit());
+                   clause_estimate_(solver, lower, upper, limit);
         };
 
         // Note: Splitting is most effective if all constraints over the same
         // variables are split. Hence, it takes precedence over weight
         // constraints.
-        if (is_long_(config, constraint_.size()) && !fits_clauses() && split_(config, solver, added)) {
+        if (is_long_(config, constraint_.size()) && !fits_clauses(config.clause_limit()) &&
+            split_(config, solver, added)) {
             return Translation::remove;
         }
 
         // translation to weight constraints
-        if (literal_variable_ratio_(solver, lower) <= config.weight_constraint_ratio() && weights_fit_(solver, lower)) {
+        // Note: A few clauses usually propagate faster than a weight constraint.
+        auto prefer_limit = std::min<uint64_t>(config.prefer_clause_limit(), config.clause_limit());
+        if (literal_variable_ratio_(solver, lower) <= config.weight_constraint_ratio() && weights_fit_(solver, lower) &&
+            (config.literals_only || !fits_clauses(prefer_limit))) {
             return weight_translate_(solver, cc, lower) ? Translation::remove : Translation::conflict;
         }
 
         // translation to clauses
-        if (fits_clauses()) {
+        if (fits_clauses(config.clause_limit())) {
             if (!clause_translate_(solver, cc, lower, upper, config.literals_only)) {
                 return Translation::conflict;
             }

@@ -86,6 +86,7 @@ constexpr uint64_t DEFAULT_CLAUSE_LIMIT_TOTAL{1000000};
 constexpr uint32_t DEFAULT_CLAUSE_LIMIT{1000};
 constexpr bool DEFAULT_LITERALS_ONLY{false};
 constexpr double DEFAULT_WEIGHT_CONSTRAINT_RATIO{1.0};
+constexpr uint32_t DEFAULT_PREFER_CLAUSE_LIMIT{20};
 constexpr uint32_t DEFAULT_DISTINCT_LIMIT{1000};
 constexpr uint32_t DEFAULT_TRANSLATE_MINIMIZE{10000};
 constexpr uint32_t DEFAULT_CYCLE_LIMIT{8};
@@ -142,6 +143,7 @@ class Config {
     CLINGCON_THREAD_CONFIG(bool, refine_reasons, DEFAULT_REFINE_REASONS)
     CLINGCON_THREAD_CONFIG(bool, refine_introduce, DEFAULT_REFINE_INTRODUCE)
     CLINGCON_CONFIG(double, weight_constraint_ratio, DEFAULT_WEIGHT_CONSTRAINT_RATIO)
+    CLINGCON_CONFIG(uint32_t, prefer_clause_limit, DEFAULT_PREFER_CLAUSE_LIMIT)
     CLINGCON_CONFIG(uint64_t, clause_limit_total, DEFAULT_CLAUSE_LIMIT_TOTAL)
     CLINGCON_CONFIG(uint64_t, clause_limit, DEFAULT_CLAUSE_LIMIT)
     CLINGCON_CONFIG(uint32_t, distinct_limit, DEFAULT_DISTINCT_LIMIT)

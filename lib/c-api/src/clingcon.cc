@@ -290,7 +290,6 @@ template <auto Get, auto Set> class ConfigThread {
     Config *cfg_;
 };
 
-using ConfigBP = ConfigValue<&Config::weight_constraint_ratio, &Config::set_weight_constraint_ratio>;
 using ConfigDistinct = ConfigValue<&Config::distinct_limit, &Config::set_distinct_limit>;
 using ConfigOpt = ConfigValue<&Config::translate_minimize, &Config::set_translate_minimize>;
 using ConfigDomains = ConfigValue<&Config::domain_limit, &Config::set_domain_limit>;
@@ -319,6 +318,28 @@ class ConfigClause {
     [[nodiscard]] auto get() const -> std::optional<std::string> {
         std::ostringstream out;
         out << cfg_->clause_limit() << "," << cfg_->clause_limit_total();
+        return std::move(out).str();
+    }
+
+  private:
+    Config *cfg_;
+};
+
+class ConfigPB {
+  public:
+    explicit ConfigPB(Config &cfg) : cfg_{&cfg} {}
+
+    void set(std::string_view value) {
+        auto comma = value.find(',');
+        auto limit = comma != std::string_view::npos ? parse_num<uint32_t>(value.substr(comma + 1))
+                                                     : DEFAULT_PREFER_CLAUSE_LIMIT;
+        cfg_->set_weight_constraint_ratio(parse_num<double>(value.substr(0, comma)));
+        cfg_->set_prefer_clause_limit(limit);
+    }
+
+    [[nodiscard]] auto get() const -> std::optional<std::string> {
+        std::ostringstream out;
+        out << cfg_->weight_constraint_ratio() << "," << cfg_->prefer_clause_limit();
         return std::move(out).str();
     }
 
@@ -470,8 +491,9 @@ auto desc_sign() {
 }
 
 auto desc_pb() {
-    return format("Translate to weight constraints if ratio of variables and literals is less equal <r> [",
-                  DEFAULT_WEIGHT_CONSTRAINT_RATIO, "]");
+    return format("Translate to weight constraints if ratio of variables and literals is less equal <r> "
+                  "preferring clauses if fewer than <n> are needed [",
+                  DEFAULT_WEIGHT_CONSTRAINT_RATIO, ",", DEFAULT_PREFER_CLAUSE_LIMIT, "]");
 }
 
 auto desc_distinct() {
@@ -658,7 +680,7 @@ struct clingcon_theory {
             cnf.add("clingcon.sort_constraints", desc_sort(), ConfigRef{theory_cfg.sort_constraints});
             cnf.add("clingcon.translate_clauses", desc_clauses(), ConfigClause{theory_cfg});
             cnf.add("clingcon.literals_only", desc_literals(), ConfigRef{theory_cfg.literals_only});
-            cnf.add("clingcon.translate_pb", desc_pb(), ConfigBP{theory_cfg});
+            cnf.add("clingcon.translate_pb", desc_pb(), ConfigPB{theory_cfg});
             cnf.add("clingcon.translate_distinct", desc_distinct(), ConfigDistinct{theory_cfg});
             cnf.add("clingcon.translate_opt", desc_opt(), ConfigOpt{theory_cfg});
             cnf.add("clingcon.add_order_clauses", desc_order(), ConfigRef{theory_cfg.add_order_clauses});
@@ -818,7 +840,7 @@ struct clingcon_theory {
             opts.add_flag(group, "sort-constraints", desc_sort(), config.sort_constraints);
             opts.add(group, "translate-clauses", desc_clauses(), parser(ConfigClause{config}), false, "<n>[,<m>]");
             opts.add_flag(group, "literals-only", desc_literals(), config.literals_only);
-            opts.add(group, "translate-pb", desc_pb(), parser(ConfigBP{config}), false, "<r>");
+            opts.add(group, "translate-pb", desc_pb(), parser(ConfigPB{config}), false, "<r>[,<n>]");
             opts.add(group, "translate-distinct", desc_distinct(), parser(ConfigDistinct{config}), false, "<n>");
             opts.add(group, "translate-opt", desc_opt(), parser(ConfigOpt{config}), false, "<n>");
             opts.add_flag(group, "add-order-clauses", desc_order(), config.add_order_clauses);

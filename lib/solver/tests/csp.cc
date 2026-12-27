@@ -541,6 +541,37 @@ TEST_CASE_METHOD(Fixture, "propagation strength", "[solving]") {
     }
 }
 
+TEST_CASE_METHOD(Fixture, "prefer clauses", "[solving]") {
+    // solve and return the number of weight constraints and clauses
+    auto translate = [this](uint32_t limit, uint32_t clause_limit, bool literals_only) -> std::pair<double, double> {
+        auto ctl = Clingo::Control{lib, {"0"}};
+        auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
+        prp.config() = make_config(1, 1000, clause_limit, 0, 0, 0, 1, true, literals_only, false);
+        prp.config().set_prefer_clause_limit(limit);
+        ctl.parse_string(THEORY);
+        auto prg = Clingo::AST::Program{lib};
+        auto state = RewriteState{};
+        // at most two of the four variables can be one
+        Clingo::AST::parse(lib, "&sum { w; x; y; z } <= 2.", [&](auto const &stm) -> auto {
+            transform(lib, stm, state, [&](Clingo::AST::Node const &stm) -> auto { prg.add(stm); }, true);
+        });
+        ctl.join(prg);
+        ctl.ground();
+        auto hnd = SolveEventHandler{prp};
+        REQUIRE(ctl.solve({}, std::ref(hnd)).satisfiable());
+        REQUIRE(hnd.models.size() == 11);
+        auto stats = ctl.stats()["user_step"]["Clingcon"]["Translate"];
+        return {stats["Weight constraints"].value(), stats["Clauses"].value()};
+    };
+    REQUIRE(translate(0, 1000, false) == std::pair{1.0, 0.0});
+    REQUIRE(translate(20, 1000, false) == std::pair{0.0, 4.0});
+    REQUIRE(translate(2, 1000, false) == std::pair{1.0, 0.0});
+    // the limit for clauses is respected
+    REQUIRE(translate(20, 2, false) == std::pair{1.0, 0.0});
+    // there are no clauses
+    REQUIRE(translate(20, 1000, true) == std::pair{1.0, 0.0});
+}
+
 TEST_CASE_METHOD(Fixture, "statistics", "[solving]") {
     auto ctl = Clingo::Control{lib, {"0"}};
     auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));

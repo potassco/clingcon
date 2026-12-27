@@ -30,7 +30,7 @@ These options control how constraints are simplified and
 | `--[no-]sort-constraints`          | Sort the elements of constraints.                              | enabled        |
 | `--translate-clauses=<n>[,<m>]`    | Translate sums to at most `n` clauses each and `m` in total.   | `1000,1000000` |
 | `--[no-]literals-only`             | Only create order literals during translation but no clauses.  | disabled       |
-| `--translate-pb=<r>`               | Translate to weight constraints if the ratio of variables and literals is at most `r`. | `1` |
+| `--translate-pb=<r>[,<n>]`         | Translate to weight constraints if the ratio of variables and literals is at most `r` but prefer clauses if fewer than `n` are needed. | `1,20` |
 | `--translate-distinct=<n>`         | Translate `&distinct` to at most `n` weight constraints.       | `1000`         |
 | `--translate-opt=<n>`              | Translate objectives requiring less than `n` literals (`0` never, `max` always). | `10000` |
 | `--[no-]add-order-clauses`         | Add binary clauses for order literals after translation.       | disabled       |
