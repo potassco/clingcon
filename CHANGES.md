@@ -32,6 +32,7 @@
 - detect cycles of sum constraints that tighten each other's bounds in small steps (`--detect-cycles`, reported as `Cycles` in the statistics)
 - prefer values with small costs for variables in objectives and optionally also follow constraints (`--sign-opt`)
 - select `--enum-mode=user` in the `clingcon` application when optimizing, which often speeds up the search for objectives that are not translated
+- select `--remove-watches=lazy` in the `clingcon` application by default, which can speed up problems with a lot of learned clauses
 - also shift `&nsum` constraints into heads of integrity constraints (`--shift-constraints`)
 - fix assignments obtained via the API, which could miss variables added in later solving steps
 - check bounds set via the configuration and accept the same values for all flags

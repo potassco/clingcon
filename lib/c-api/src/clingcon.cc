@@ -708,7 +708,10 @@ struct clingcon_theory {
             }
             Clingo::Control ctl{control, true};
             theory->warn_heuristic(ctl);
+            // Note: Theory atoms are not available in later steps.
+            theory->has_atoms = theory->has_atoms || ctl.base().theory().size() > 0;
             theory->configure_enumeration(ctl);
+            theory->configure_watches(ctl);
             theory->warn_record(ctl);
         }
         CLINGO_CATCH;
@@ -749,6 +752,22 @@ struct clingcon_theory {
         }
     }
 
+    //! Let applications remove watches lazily by default.
+    //!
+    //! The theory adds a lot of clauses during propagation, which can share
+    //! literals. Removing each deleted clause from long watch lists can take
+    //! more time than searching for solutions. The search is not affected.
+    void configure_watches(Clingo::Control &ctl) const {
+        if (is_application && has_atoms) {
+            // Note: There is one configuration for each thread.
+            for (auto cnf : ctl.config()["solver"].array()) {
+                if (auto entry = cnf["remove_watches"]; entry.value() == "def") {
+                    entry = "lazy";
+                }
+            }
+        }
+    }
+
     //! Warn if options that affect decisions are selected too late.
     //!
     //! To not slow down the search, the propagator only takes part in decisions
@@ -768,8 +787,6 @@ struct clingcon_theory {
     //! Remove this once the problem is fixed in clasp.
     void warn_record(Clingo::Control &ctl) {
         auto cnf = ctl.config()["solve"];
-        // Note: Theory atoms are not available in later steps.
-        has_atoms = has_atoms || ctl.base().theory().size() > 0;
         if (!warned_record && has_atoms && cnf["enum_mode"].value() == "record" && cnf["models"].value() != "1" &&
             cnf["models"].value() != "-1") {
             ctl.logger().log(Clingo::MessageCode::warn, "solutions and optima might be missed with --enum-mode=record");
