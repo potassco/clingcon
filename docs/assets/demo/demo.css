@@ -46,6 +46,10 @@
     tab-size: 4;
 }
 
+.md-typeset #clingcon-demo textarea[hidden] {
+    display: none;
+}
+
 .md-typeset #clingcon-demo .demo-output {
     min-height: 6rem;
     max-height: 24rem;
@@ -63,4 +67,85 @@
     opacity: 0.4;
     cursor: default;
     pointer-events: none;
+}
+
+/* The editor using the colors of the code blocks. */
+
+.demo-editor.ace_editor {
+    /* keep the layers of the editor below the header */
+    isolation: isolate;
+    border: 0.05rem solid var(--md-default-fg-color--lighter);
+    border-radius: 0.2rem;
+    font-family: var(--md-code-font-family, monospace);
+    font-size: 0.7rem;
+    line-height: 1.5;
+}
+
+.ace-clingcon {
+    background-color: var(--md-code-bg-color);
+    color: var(--md-code-fg-color);
+}
+
+.ace-clingcon .ace_gutter {
+    background-color: var(--md-code-bg-color);
+    color: var(--md-default-fg-color--light);
+}
+
+.ace-clingcon .ace_cursor {
+    color: var(--md-code-fg-color);
+}
+
+.ace-clingcon .ace_marker-layer .ace_active-line,
+.ace-clingcon .ace_gutter-active-line {
+    background-color: var(--md-default-fg-color--lightest);
+}
+
+.ace-clingcon .ace_marker-layer .ace_selection {
+    background-color: color-mix(in srgb, var(--md-primary-fg-color) 35%, transparent);
+}
+
+.ace-clingcon .ace_marker-layer .ace_bracket {
+    margin: -1px 0 0 -1px;
+    border: 1px solid var(--md-default-fg-color--light);
+}
+
+.ace-clingcon .ace_comment {
+    color: var(--md-code-hl-comment-color);
+}
+
+.ace-clingcon .ace_keyword {
+    color: var(--md-code-hl-keyword-color);
+}
+
+.ace-clingcon .ace_keyword.ace_operator {
+    color: var(--md-code-hl-operator-color);
+}
+
+.ace-clingcon .ace_constant {
+    color: var(--md-code-hl-constant-color);
+}
+
+.ace-clingcon .ace_constant.ace_numeric {
+    color: var(--md-code-hl-number-color);
+}
+
+.ace-clingcon .ace_string {
+    color: var(--md-code-hl-string-color);
+}
+
+.ace-clingcon .ace_variable {
+    color: var(--md-code-hl-variable-color);
+}
+
+.ace-clingcon .ace_support {
+    color: var(--md-code-hl-function-color);
+}
+
+.ace-clingcon .ace_punctuation,
+.ace-clingcon .ace_paren {
+    color: var(--md-code-hl-punctuation-color);
+}
+
+.ace-clingcon .ace_invalid {
+    color: var(--md-code-hl-special-color);
 }

@@ -1,8 +1,78 @@
 // The demo page running clingcon in the browser.
 
 (() => {
-  const WORKER_URL = new URL("worker.js", document.currentScript.src);
+  const BASE_URL = document.currentScript.src;
+  const WORKER_URL = new URL("worker.js", BASE_URL);
   const MAX_OUTPUT = 1000000;
+
+  // The Ace editor with the clingo mode, which needs the Python mode. The
+  // clingo mode and the version of Ace are the ones used on potassco.org.
+  const ACE_URL = "https://cdn.jsdelivr.net/npm/ace-builds@1.38.0/src-min-noconflict";
+  const ACE_SCRIPTS = [
+    {
+      src: `${ACE_URL}/ace.js`,
+      integrity: "sha384-5F6rjysQyLArzBmVsTX+yrxget7k03f9MDJ03bnKUFQX6Y7lKjlsMC48tqKOwrlJ",
+    },
+    {
+      src: `${ACE_URL}/mode-python.js`,
+      integrity: "sha384-j51e7jyptSVzmE/VlNa2e3wCIsYvHqgrgGrRcRAiB2uNRid+2mpR7fToC4O2GogV",
+    },
+    { src: new URL("mode-clingo.js", BASE_URL).href },
+  ];
+
+  const loadScript = ({ src, integrity }) =>
+    new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      if (integrity !== undefined) {
+        script.integrity = integrity;
+        script.crossOrigin = "anonymous";
+      }
+      script.onload = resolve;
+      script.onerror = () => reject(new Error(`could not load ${src}`));
+      script.src = src;
+      document.head.append(script);
+    });
+
+  // Load the editor once when the demo is opened for the first time.
+  let ace = null;
+  const loadAce = () => {
+    ace ??= (async () => {
+      for (const script of ACE_SCRIPTS) {
+        await loadScript(script);
+      }
+      return window.ace;
+    })();
+    return ace;
+  };
+
+  // Replace the text area by an editor with syntax highlighting.
+  //
+  // The text area stays in sync with the editor.
+  const createEditor = (ace, area) => {
+    const elem = document.createElement("div");
+    elem.className = "demo-editor";
+    area.after(elem);
+    area.hidden = true;
+    const editor = ace.edit(elem, {
+      value: area.value,
+      mode: "ace/mode/clingo",
+      minLines: 12,
+      maxLines: 30,
+      tabSize: 4,
+      useSoftTabs: true,
+      showPrintMargin: false,
+      enableKeyboardAccessibility: true,
+    });
+    // the colors are defined in demo.css
+    editor.setTheme({ cssClass: "ace-clingcon", cssText: "" });
+    editor.textInput.setAriaOptions({ setLabel: true });
+    editor.textInput.getElement().setAttribute("aria-label", area.getAttribute("aria-label"));
+    editor.clearSelection();
+    editor.session.on("change", () => {
+      area.value = editor.getValue();
+    });
+    return editor;
+  };
 
   // Split arguments at spaces respecting quotes.
   const splitArgs = (str) =>
@@ -24,10 +94,13 @@
 
   // The current worker is terminated if the page is left.
   let worker = null;
+  let editor = null;
 
   const setup = () => {
     worker?.terminate();
     worker = null;
+    editor?.destroy();
+    editor = null;
     const root = document.getElementById("clingcon-demo");
     if (root === null) {
       return;
@@ -44,6 +117,11 @@
     let running = false;
     let pending = false;
     let size = 0;
+
+    const setProgram = (text) => {
+      program.value = text;
+      editor?.session.setValue(text);
+    };
 
     const update = (text) => {
       run.disabled = running || pending;
@@ -119,7 +197,7 @@
     const load = (name) => {
       const example = examples.get(name) ?? examples.values().next().value;
       select.value = example.dataset.example;
-      program.value = `${example.textContent.trim()}\n`;
+      setProgram(`${example.textContent.trim()}\n`);
       args.value = example.dataset.args ?? "";
       output.textContent = "";
       update("");
@@ -129,7 +207,7 @@
       if (location.hash.startsWith("#program=")) {
         try {
           const shared = decode(location.hash.slice("#program=".length));
-          program.value = String(shared.program);
+          setProgram(String(shared.program));
           args.value = String(shared.args);
           select.value = "";
           update("");
@@ -177,6 +255,16 @@
 
     start();
     loadLocation();
+    loadAce().then(
+      (ace) => {
+        // the page might have been left in the meantime
+        if (root.isConnected && editor === null) {
+          editor = createEditor(ace, program);
+        }
+      },
+      // the text area is good enough without the editor
+      (error) => console.warn(error),
+    );
   };
 
   // Pages are replaced without reloading if instant navigation is enabled.
