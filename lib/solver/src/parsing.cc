@@ -618,6 +618,19 @@ auto evaluate(Clingo::Library const &lib, Clingo::TheoryTerm const &term) -> Cli
     return throw_syntax_error<Clingo::Symbol>();
 }
 
+//! Check if the given symbol can be the name of a variable.
+auto is_name(Clingo::Symbol const &sym) -> bool {
+    using enum Clingo::SymbolType;
+    return sym.type() == function || sym.type() == string || sym.type() == tuple;
+}
+
+//! Evaluate a term that has to be the name of a variable.
+auto evaluate_name(Clingo::Library const &lib, Clingo::TheoryTerm const &term) -> Clingo::Symbol {
+    auto sym = evaluate(lib, term);
+    check_syntax(is_name(sym), "Invalid Syntax: name of a variable expected");
+    return sym;
+}
+
 using VarVec = std::vector<var_t>;
 using NonlinearTerm = std::pair<val_t, VarVec>;
 using NonlinearTermVec = std::vector<NonlinearTerm>;
@@ -759,6 +772,7 @@ void parse_constraint_elem(Clingo::Library const &lib, AbstractConstraintBuilder
             if (a.type() == Clingo::SymbolType::number) {
                 push_co(a.number(), res);
             } else {
+                check_syntax(is_name(a), "Invalid Syntax: invalid difference constraint");
                 push_co_var(1, builder.add_variable(a), res);
             }
 
@@ -766,6 +780,7 @@ void parse_constraint_elem(Clingo::Library const &lib, AbstractConstraintBuilder
             if (b.type() == Clingo::SymbolType::number) {
                 push_co(safe_inv(b.number()), res);
             } else {
+                check_syntax(is_name(b), "Invalid Syntax: invalid difference constraint");
                 push_co_var(-1, builder.add_variable(b), res);
             }
         } else {
@@ -807,7 +822,7 @@ void parse_constraint_elem(Clingo::Library const &lib, AbstractConstraintBuilder
         push_value(evaluate(lib, term), res);
     } else if (term.type() == Clingo::TheoryTermType::symbol || term.type() == Clingo::TheoryTermType::function ||
                term.type() == Clingo::TheoryTermType::tuple) {
-        push_co_var(1, builder.add_variable(evaluate(lib, term)), res);
+        push_co_var(1, builder.add_variable(evaluate_name(lib, term)), res);
     } else {
         throw_syntax_error("Invalid Syntax: invalid sum constraint");
     }
@@ -1184,9 +1199,7 @@ void parse_heuristic(Clingo::Library const &lib, AbstractConstraintBuilder &buil
         auto tuple = element.tuple();
         check_syntax(!tuple.empty(), "Invalid Syntax: invalid heuristic directive");
         auto [term, level] = parse_level(lib, tuple.front(), "Invalid Syntax: levels must be integers");
-        auto name = evaluate(lib, term);
-        check_syntax(name.type() != Clingo::SymbolType::number,
-                     "Invalid Syntax: heuristic directives must refer to variables");
+        auto name = evaluate_name(lib, term);
         std::vector<DirectiveKey> keys;
         for (auto const &key : tuple | std::views::drop(1)) {
             keys.emplace_back(parse_directive_key(lib, key));
@@ -1224,10 +1237,7 @@ void parse_show_elem(Clingo::Library const &lib, AbstractConstraintBuilder &buil
 
         builder.show_signature(a.name(), b.number());
     } else {
-        auto a = evaluate(lib, term);
-        check_syntax(a.type() != Clingo::SymbolType::number, "Invalid Syntax: invalid show statement");
-
-        builder.show_variable(a);
+        builder.show_variable(evaluate_name(lib, term));
     }
 }
 void parse_show(Clingo::Library const &lib, AbstractConstraintBuilder &builder, Clingo::TheoryAtom const &atom) {
@@ -1276,8 +1286,7 @@ void parse_show(Clingo::Library const &lib, AbstractConstraintBuilder &builder, 
     auto guard = atom.guard();
     check_syntax(guard.has_value(), "Invalid Syntax: invalid dom statement");
     // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
-    auto var = evaluate(lib, guard->second);
-    check_syntax(var.type() != Clingo::SymbolType::number, "Invalid Syntax: invalid dom statement");
+    auto var = evaluate_name(lib, guard->second);
 
     return builder.add_dom(builder.solver_literal(atom.literal()), builder.add_variable(var), elements);
 }
@@ -1309,9 +1318,8 @@ void parse_show(Clingo::Library const &lib, AbstractConstraintBuilder &builder, 
         check_syntax(!tuple.empty() && elem.condition().empty(), "Invalid Syntax: invalid disjoint statement");
         check_syntax(match(tuple.front(), "@", 2), "Invalid Syntax: invalid disjoint statement");
         auto args = tuple.front().arguments();
-        auto var = evaluate(lib, args.front());
+        auto var = evaluate_name(lib, args.front());
         auto val = evaluate(lib, args.back());
-        check_syntax(var.type() != Clingo::SymbolType::number, "Invalid Syntax: invalid disjoint statement");
         check_syntax(val.type() == Clingo::SymbolType::number, "Invalid Syntax: invalid disjoint statement");
         if (val.number() > 0) {
             elements.emplace_back(check_valid_value(val.number()), builder.add_variable(var));

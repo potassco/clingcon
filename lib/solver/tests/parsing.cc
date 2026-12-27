@@ -408,6 +408,16 @@ TEST_CASE_METHOD(Fixture, "parsing strings") {
     REQUIRE(parse(R"(&sum { "\u{41}" } <= 0.)") == R"(2 -> 1*"A" <= 0.)");
 }
 
+TEST_CASE_METHOD(Fixture, "parsing names") {
+    REQUIRE(parse("&sum { f(#inf); (1,#sup) } <= 0.") == "2 -> 1*f(#inf) + 1*(1,#sup) <= 0.");
+    for (auto const *str :
+         {"&sum { #inf } <= 0.", "&sum { x } <= #sup.", "&nsum { x*#inf } <= 0.", "&diff { x - #inf } <= 0.",
+          "&diff { #sup - x } <= 0.", "&minimize { #inf }.", "&distinct { x; #inf }.", "&disjoint { #inf@1 }.",
+          "&dom { 1 } = #inf.", "&dom { #inf..1 } = x.", "&show { #inf }.", "&heuristic { #inf }."}) {
+        REQUIRE_THROWS(parse(str));
+    }
+}
+
 TEST_CASE_METHOD(Fixture, "parsing diff") {
     REQUIRE(parse("&diff { x - z } <= 0.") == "2 -> 1*x + -1*z <= 0.");
     REQUIRE(parse("a :- &diff { x - z } <= 0.") == "2 -> 1*x + -1*z <= 0."
