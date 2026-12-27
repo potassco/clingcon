@@ -11,6 +11,7 @@
 - fix distinct constraints with elements that have equal fixed values
 - evaluate `/`, `\`, and `**` in constant terms like clingo
 - fix `&dom` directives with empty domains, which were ignored
+- fix precedence of `**` and unary minus: `- 2**2` is `-4` like in clingo
 - improve propagation of `&sum`, `&nsum`, `&distinct`, and `&disjoint` constraints
 - add support for priorities in objectives, as in `&minimize { x@2; y@1 }`
 - add option `--opt-scheme` to optimize the priorities of an objective one after the other and to bisect costs

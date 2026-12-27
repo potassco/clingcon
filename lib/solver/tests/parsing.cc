@@ -390,6 +390,16 @@ TEST_CASE_METHOD(Fixture, "parsing misc") {
     REQUIRE(parse("&sum { 2 * (x + 3 * y) } <= z.") == "2 -> 2*x + 6*y + -1*z <= 0.");
 }
 
+TEST_CASE_METHOD(Fixture, "parsing precedence") {
+    REQUIRE(parse("&sum { x } <= - 2**2.") == "2 -> 1*x <= -4.");
+    REQUIRE(parse("&sum { x } <= (- 2)**2.") == "2 -> 1*x <= 4.");
+    REQUIRE(parse("&sum { x } <= 2**3**2.") == "2 -> 1*x <= 512.");
+    REQUIRE(parse("&sum { x } <= 2** - 0.") == "2 -> 1*x <= 1.");
+    REQUIRE(parse("&sum { - 2*x - - y } <= 0.") == "2 -> -2*x + 1*y <= 0.");
+    REQUIRE(parse("&dom { - 2**2..2**2 } = x.") == "2 -> x = { -4..5}.");
+    REQUIRE(parse("&minimize { x@ - 2**2 }.") == "#minimize { 1*x@-4 }.");
+}
+
 TEST_CASE_METHOD(Fixture, "parsing diff") {
     REQUIRE(parse("&diff { x - z } <= 0.") == "2 -> 1*x + -1*z <= 0.");
     REQUIRE(parse("a :- &diff { x - z } <= 0.") == "2 -> 1*x + -1*z <= 0."

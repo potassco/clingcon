@@ -47,8 +47,8 @@ namespace Clingcon {
 constexpr char const *THEORY = R"(
 #theory cp {
     sum_term {
-    -  : 3, unary;
-    ** : 2, binary, right;
+    ** : 3, binary, right;
+    -  : 2, unary;
     *  : 1, binary, left;
     /  : 1, binary, left;
     \  : 1, binary, left;
@@ -56,8 +56,8 @@ constexpr char const *THEORY = R"(
     -  : 0, binary, left
     };
     dom_term {
-    -  : 4, unary;
-    ** : 3, binary, right;
+    ** : 4, binary, right;
+    -  : 3, unary;
     *  : 2, binary, left;
     /  : 2, binary, left;
     \  : 2, binary, left;
@@ -66,8 +66,8 @@ constexpr char const *THEORY = R"(
     .. : 0, binary, left
     };
     at_term {
-    -  : 4, unary;
-    ** : 3, binary, right;
+    ** : 4, binary, right;
+    -  : 3, unary;
     *  : 2, binary, left;
     /  : 2, binary, left;
     \  : 2, binary, left;
