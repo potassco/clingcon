@@ -35,13 +35,20 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstring>
+#include <functional>
+#include <limits>
 #include <locale>
 #include <map>
+#include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 
 using Clingo::Detail::handle_error;
 
@@ -51,6 +58,7 @@ using namespace std::string_view_literals;
 namespace {
 
 constexpr uint32_t MAX_THREADS = 64;
+constexpr bool DEFAULT_SHIFT_CONSTRAINTS{true};
 
 auto init(clingo_assignment_t const *assignment, clingo_propagate_init_t *c_init, void *data) -> bool {
     CLINGO_TRY {
@@ -172,6 +180,130 @@ constexpr auto make_enum_string_map(std::pair<std::string_view, Enum> const (&ma
     return EnumStringMap<Enum, N>(std::to_array(map));
 }
 
+//! Mapping between names and values of enumerations.
+template <class Enum> constexpr auto ENUM_MAP = nullptr;
+
+template <>
+constexpr auto ENUM_MAP<Heuristic> = make_enum_string_map<Heuristic>({
+    {"none", Heuristic::None},
+    {"no", Heuristic::None},
+    {"max-chain", Heuristic::MaxChain},
+    {"directives", Heuristic::Directives},
+});
+
+template <>
+constexpr auto ENUM_MAP<OptScheme> = make_enum_string_map<OptScheme>({
+    {"joint", OptScheme::Joint},
+    {"levels", OptScheme::Levels},
+    {"bisect", OptScheme::Bisect},
+});
+
+template <>
+constexpr auto ENUM_MAP<SignMinimize> = make_enum_string_map<SignMinimize>({
+    {"no", SignMinimize::None},
+    {"direct", SignMinimize::Direct},
+    {"follow", SignMinimize::Follow},
+});
+
+auto parse_bool(std::string_view value) -> bool {
+    if (iequals(value, "no") || iequals(value, "false") || iequals(value, "off") || iequals(value, "0")) {
+        return false;
+    }
+    if (iequals(value, "yes") || iequals(value, "true") || iequals(value, "on") || iequals(value, "1")) {
+        return true;
+    }
+    throw std::invalid_argument("invalid boolean value");
+}
+
+//! Parse the value of an option.
+//!
+//! Integers of type val_t have to be valid values for variables.
+template <class T> auto parse_value(std::string_view value) -> T {
+    if constexpr (std::is_same_v<T, bool>) {
+        return parse_bool(value);
+    } else if constexpr (std::is_enum_v<T>) {
+        return ENUM_MAP<T>.from_string(value);
+    } else if constexpr (std::is_same_v<T, val_t>) {
+        return parse_num<T>(value, MIN_VAL, MAX_VAL);
+    } else {
+        return parse_num<T>(value);
+    }
+}
+
+//! Convert the value of an option to a string.
+template <class T> auto print_value(T value) -> std::string {
+    if constexpr (std::is_same_v<T, bool>) {
+        return std::string{flag_str(value)};
+    } else if constexpr (std::is_enum_v<T>) {
+        return std::string{ENUM_MAP<T>.to_string(value)};
+    } else {
+        return format(value);
+    }
+}
+
+//! Option that is stored in a variable.
+template <class T> class ConfigRef {
+  public:
+    explicit ConfigRef(T &target) : target_{&target} {}
+
+    void set(std::string_view value) { *target_ = parse_value<T>(value); }
+
+    [[nodiscard]] auto get() const -> std::optional<std::string> { return print_value(*target_); }
+
+  private:
+    T *target_;
+};
+
+//! Option that is accessed via member functions of the configuration.
+template <auto Get, auto Set> class ConfigValue {
+  public:
+    using Value = std::invoke_result_t<decltype(Get), Config const &>;
+
+    explicit ConfigValue(Config &cfg) : cfg_{&cfg} {}
+
+    void set(std::string_view value) { std::invoke(Set, *cfg_, parse_value<Value>(value)); }
+
+    [[nodiscard]] auto get() const -> std::optional<std::string> { return print_value(std::invoke(Get, *cfg_)); }
+
+  private:
+    Config *cfg_;
+};
+
+//! Option that can be set for each thread.
+template <auto Get, auto Set> class ConfigThread {
+  public:
+    using Value = std::invoke_result_t<decltype(Get), Config const &, std::nullopt_t>;
+
+    explicit ConfigThread(Config &cfg) : cfg_{&cfg} {}
+
+    void set(std::optional<size_t> index, std::string_view value) {
+        std::invoke(Set, *cfg_, parse_value<Value>(value), index);
+    }
+
+    [[nodiscard]] auto get(std::optional<size_t> index) const -> std::optional<std::string> {
+        return print_value(std::invoke(Get, *cfg_, index));
+    }
+
+    [[nodiscard]] auto size() const -> size_t { return cfg_->size(); }
+
+  private:
+    Config *cfg_;
+};
+
+using ConfigBP = ConfigValue<&Config::weight_constraint_ratio, &Config::set_weight_constraint_ratio>;
+using ConfigDistinct = ConfigValue<&Config::distinct_limit, &Config::set_distinct_limit>;
+using ConfigOpt = ConfigValue<&Config::translate_minimize, &Config::set_translate_minimize>;
+using ConfigDomains = ConfigValue<&Config::domain_limit, &Config::set_domain_limit>;
+using ConfigSplitSums = ConfigValue<&Config::split_limit, &Config::set_split_limit>;
+using ConfigCycles = ConfigValue<&Config::cycle_limit, &Config::set_cycle_limit>;
+using ConfigMin = ConfigValue<&Config::min_int, &Config::set_min_int>;
+using ConfigMax = ConfigValue<&Config::max_int, &Config::set_max_int>;
+using ConfigHeuristic = ConfigThread<&Config::heuristic, &Config::set_heuristic>;
+using ConfigReason = ConfigThread<&Config::refine_reasons, &Config::set_refine_reasons>;
+using ConfigIntroduce = ConfigThread<&Config::refine_introduce, &Config::set_refine_introduce>;
+using ConfigChain = ConfigThread<&Config::propagate_chain, &Config::set_propagate_chain>;
+using ConfigSplit = ConfigThread<&Config::split_all, &Config::set_split_all>;
+
 class ConfigClause {
   public:
     explicit ConfigClause(Config &cfg) : cfg_{&cfg} {}
@@ -190,78 +322,6 @@ class ConfigClause {
         return std::move(out).str();
     }
 
-    static auto desc() -> std::string {
-        return format("Restrict translation to clauses [", DEFAULT_CLAUSE_LIMIT, ",", DEFAULT_CLAUSE_LIMIT_TOTAL, "]\n",
-                      "      <n>: maximum clauses per constraint\n"
-                      "      <m>: maximum clauses total");
-    }
-
-  private:
-    Config *cfg_;
-};
-
-class ConfigBP {
-  public:
-    explicit ConfigBP(Config &cfg) : cfg_{&cfg} {}
-
-    void set(std::string_view value) { cfg_->set_weight_constraint_ratio(parse_num<double>(value)); }
-
-    [[nodiscard]] auto get() const -> std::optional<std::string> {
-        std::ostringstream out;
-        out << cfg_->weight_constraint_ratio();
-        return std::move(out).str();
-    }
-
-    static auto desc() -> std::string {
-        return format("Translate to weight constraints if ratio of variables and literals is less equal <r> [",
-                      DEFAULT_WEIGHT_CONSTRAINT_RATIO, "]");
-    }
-
-  private:
-    Config *cfg_;
-};
-
-class ConfigDistinct {
-  public:
-    explicit ConfigDistinct(Config &cfg) : cfg_{&cfg} {}
-
-    void set(std::string_view value) { cfg_->set_distinct_limit(parse_num<uint32_t>(value)); }
-
-    [[nodiscard]] auto get() const -> std::optional<std::string> {
-        std::ostringstream out;
-        out << cfg_->distinct_limit();
-        return std::move(out).str();
-    }
-
-    static auto desc() -> std::string {
-        return format("Restrict translation of distinct constraints to <n> pb constraints [", DEFAULT_DISTINCT_LIMIT,
-                      "]");
-    }
-
-  private:
-    Config *cfg_;
-};
-
-class ConfigOpt {
-  public:
-    explicit ConfigOpt(Config &cfg) : cfg_{&cfg} {}
-
-    void set(std::string_view value) { cfg_->set_translate_minimize(parse_num<uint32_t>(value)); }
-
-    [[nodiscard]] auto get() const -> std::optional<std::string> {
-        std::ostringstream out;
-        out << cfg_->translate_minimize();
-        return std::move(out).str();
-    }
-
-    static auto desc() -> std::string {
-        return format("Configure translation of minimize constraint [", DEFAULT_TRANSLATE_MINIMIZE,
-                      "]\n"
-                      "      <n>: translate if required literals less than <n>\n"
-                      "        0  : never translate\n"
-                      "        max: always translate");
-    }
-
   private:
     Config *cfg_;
 };
@@ -272,7 +332,7 @@ class ConfigOptScheme {
 
     void set(std::string_view value) {
         auto comma = value.find(',');
-        auto scheme = map_.from_string(value.substr(0, comma));
+        auto scheme = parse_value<OptScheme>(value.substr(0, comma));
         auto factor = DEFAULT_TARGET_FACTOR;
         if (comma != std::string_view::npos) {
             if (scheme != OptScheme::Bisect) {
@@ -286,35 +346,16 @@ class ConfigOptScheme {
 
     [[nodiscard]] auto get() const -> std::optional<std::string> {
         std::ostringstream out;
-        out << map_.to_string(cfg_->opt_scheme);
+        out << print_value(cfg_->opt_scheme);
         if (cfg_->opt_scheme == OptScheme::Bisect) {
             out << "," << cfg_->target_factor;
         }
         return std::move(out).str();
     }
 
-    static auto desc() -> std::string {
-        return format("Configure how to optimize objectives [", map_.to_string(DEFAULT_OPT_SCHEME),
-                      "]\n"
-                      "      <arg>: {joint|levels|bisect[,<f>]}\n"
-                      "        joint : optimize all priorities together\n"
-                      "        levels: optimize priorities one after the other\n"
-                      "        bisect: like levels but also bisect costs\n"
-                      "          <f>: number of targets relative to steps to bisect costs [",
-                      DEFAULT_TARGET_FACTOR,
-                      "]\n"
-                      "      Note: objectives are only translated with joint;\n"
-                      "            levels and bisect must be selected before solving first");
-    }
-
   private:
     //! Limit for the factor to not introduce too many literals.
     static constexpr double MAX_FACTOR = 1000;
-    static constexpr auto map_ = make_enum_string_map<OptScheme>({
-        {"joint", OptScheme::Joint},
-        {"levels", OptScheme::Levels},
-        {"bisect", OptScheme::Bisect},
-    });
 
     Config *cfg_;
 };
@@ -367,41 +408,6 @@ class ConfigOptLimit {
     Config *cfg_;
 };
 
-class ConfigHeuristic {
-  public:
-    explicit ConfigHeuristic(Config &cfg) : cfg_{&cfg} {}
-
-    void set(std::optional<size_t> index, std::string_view value) {
-        cfg_->set_heuristic(map_.from_string(value), index);
-    }
-
-    [[nodiscard]] auto get(std::optional<size_t> index) const -> std::optional<std::string_view> {
-        return map_.to_string(cfg_->heuristic(index));
-    }
-
-    [[nodiscard]] auto size() const -> size_t { return cfg_->size(); }
-
-    static auto desc() {
-        return format("Make the decision heuristic aware of order literals [", map_.to_string(Heuristic::None),
-                      "]\n"
-                      "      <arg>: {none,max-chain,directives}[,<i>]\n"
-                      "        none      : use clasp's heuristic\n"
-                      "        max-chain : assign chains of literals\n"
-                      "        directives: follow &heuristic directives\n"
-                      "      <i>  : Only enable for thread <i>");
-    }
-
-  private:
-    static constexpr auto map_ = make_enum_string_map<Heuristic>({
-        {"none", Heuristic::None},
-        {"no", Heuristic::None},
-        {"max-chain", Heuristic::MaxChain},
-        {"directives", Heuristic::Directives},
-    });
-
-    Config *cfg_;
-};
-
 class ConfigSign {
   public:
     explicit ConfigSign(Config &cfg) : cfg_{&cfg} {}
@@ -429,265 +435,134 @@ class ConfigSign {
 
     [[nodiscard]] auto size() const -> size_t { return cfg_->size(); }
 
-    static auto desc() {
-        return format("Configure the sign of order literals [", DEFAULT_SIGN_VALUE,
-                      "]\n"
-                      "      <arg>: {<n>|+|-}[,<i>]\n"
-                      "        <n>: negative iff its value is greater or equal to <n>\n"
-                      "        +  : always positive\n"
-                      "        -  : always negative\n"
-                      "      <i>  : Only enable for thread <i>");
-    }
-
   private:
     Config *cfg_;
 };
 
-auto parse_bool(std::string_view value) -> bool {
-    if (iequals(value, "no") || iequals(value, "false") || iequals(value, "off") || iequals(value, "0")) {
-        return false;
-    }
-    if (iequals(value, "yes") || iequals(value, "true") || iequals(value, "on") || iequals(value, "1")) {
-        return true;
-    }
-    throw std::invalid_argument("invalid boolean value");
+auto desc_clauses() {
+    return format("Restrict translation to clauses [", DEFAULT_CLAUSE_LIMIT, ",", DEFAULT_CLAUSE_LIMIT_TOTAL, "]\n",
+                  "      <n>: maximum clauses per constraint\n"
+                  "      <m>: maximum clauses total");
 }
 
-class ConfigSignOpt {
-  public:
-    explicit ConfigSignOpt(Config &cfg) : cfg_{&cfg} {}
+auto desc_opt_scheme() {
+    return format("Configure how to optimize objectives [", print_value(DEFAULT_OPT_SCHEME),
+                  "]\n"
+                  "      <arg>: {joint|levels|bisect[,<f>]}\n"
+                  "        joint : optimize all priorities together\n"
+                  "        levels: optimize priorities one after the other\n"
+                  "        bisect: like levels but also bisect costs\n"
+                  "          <f>: number of targets relative to steps to bisect costs [",
+                  DEFAULT_TARGET_FACTOR,
+                  "]\n"
+                  "      Note: objectives are only translated with joint;\n"
+                  "            levels and bisect must be selected before solving first");
+}
 
-    void set(std::string_view value) { cfg_->sign_minimize = map_.from_string(value); }
+auto desc_sign() {
+    return format("Configure the sign of order literals [", DEFAULT_SIGN_VALUE,
+                  "]\n"
+                  "      <arg>: {<n>|+|-}[,<i>]\n"
+                  "        <n>: negative iff its value is greater or equal to <n>\n"
+                  "        +  : always positive\n"
+                  "        -  : always negative\n"
+                  "      <i>  : Only enable for thread <i>");
+}
 
-    [[nodiscard]] auto get() const -> std::optional<std::string_view> { return map_.to_string(cfg_->sign_minimize); }
+auto desc_pb() {
+    return format("Translate to weight constraints if ratio of variables and literals is less equal <r> [",
+                  DEFAULT_WEIGHT_CONSTRAINT_RATIO, "]");
+}
 
-    static auto desc() {
-        return format("Prefer signs of order literals leading to small costs [", map_.to_string(DEFAULT_SIGN_MINIMIZE),
-                      "]\n"
-                      "      <arg>: {no|direct|follow}\n"
-                      "        no    : do not consider objectives\n"
-                      "        direct: consider variables in objectives\n"
-                      "        follow: also follow sum constraints to other variables\n"
-                      "      Note: takes precedence over --sign-value");
-    }
+auto desc_distinct() {
+    return format("Restrict translation of distinct constraints to <n> pb constraints [", DEFAULT_DISTINCT_LIMIT, "]");
+}
 
-  private:
-    static constexpr auto map_ = make_enum_string_map<SignMinimize>({
-        {"no", SignMinimize::None},
-        {"direct", SignMinimize::Direct},
-        {"follow", SignMinimize::Follow},
-    });
+auto desc_opt() {
+    return format("Configure translation of minimize constraint [", DEFAULT_TRANSLATE_MINIMIZE,
+                  "]\n"
+                  "      <n>: translate if required literals less than <n>\n"
+                  "        0  : never translate\n"
+                  "        max: always translate");
+}
 
-    Config *cfg_;
-};
+auto desc_heuristic() {
+    return format("Make the decision heuristic aware of order literals [", print_value(Heuristic::None),
+                  "]\n"
+                  "      <arg>: {none,max-chain,directives}[,<i>]\n"
+                  "        none      : use clasp's heuristic\n"
+                  "        max-chain : assign chains of literals\n"
+                  "        directives: follow &heuristic directives\n"
+                  "      <i>  : Only enable for thread <i>");
+}
 
-class ConfigReason {
-  public:
-    explicit ConfigReason(Config &cfg) : cfg_{&cfg} {}
+auto desc_sign_opt() {
+    return format("Prefer signs of order literals leading to small costs [", print_value(DEFAULT_SIGN_MINIMIZE),
+                  "]\n"
+                  "      <arg>: {no|direct|follow}\n"
+                  "        no    : do not consider objectives\n"
+                  "        direct: consider variables in objectives\n"
+                  "        follow: also follow sum constraints to other variables\n"
+                  "      Note: takes precedence over --sign-value");
+}
 
-    void set(std::optional<size_t> index, std::string_view value) {
-        cfg_->set_refine_reasons(parse_bool(value), index);
-    }
+auto desc_domains() {
+    return format("Restrict domains using equalities that are facts [", DEFAULT_DOMAIN_LIMIT,
+                  "]\n"
+                  "      <n>: maximum number of intervals computed per equality (0 to disable)\n"
+                  "      Note: The limit also applies to partial sums introduced by --split-sums");
+}
 
-    [[nodiscard]] auto get(std::optional<size_t> index) const -> std::optional<std::string_view> {
-        return flag_str(cfg_->refine_reasons(index));
-    }
+auto desc_split_sums() {
+    return format("Split long sum constraints using variables for partial sums [", DEFAULT_SPLIT_LIMIT,
+                  "]\n"
+                  "      <n>: split constraints with more than <n> variables (0 to disable)");
+}
 
-    [[nodiscard]] auto size() const -> size_t { return cfg_->size(); }
+auto desc_cycles() {
+    return format("Detect cycles of sum constraints that keep tightening bounds [", DEFAULT_CYCLE_LIMIT,
+                  "]\n"
+                  "      <n>: first check after tightening a bound <n> times (0 to disable)");
+}
 
-    static auto desc() {
-        return format("Refine reasons during propagation [", flag_str(DEFAULT_REFINE_REASONS),
-                      "]\n"
-                      "      <arg>: {yes|no}[,<i>]\n"
-                      "      <i>  : Only enable for thread <i>");
-    }
+auto desc_min() {
+    return format("Set minimum integer [", DEFAULT_MIN_INT, "]");
+}
 
-  private:
-    Config *cfg_;
-};
+auto desc_max() {
+    return format("Set maximum integer [", DEFAULT_MAX_INT, "]");
+}
 
-class ConfigIntroduce {
-  public:
-    explicit ConfigIntroduce(Config &cfg) : cfg_{&cfg} {}
+//! Describe an option with a flag for each thread.
+auto desc_thread(std::string_view text, bool value) {
+    return format(text, " [", flag_str(value),
+                  "]\n"
+                  "      <arg>: {yes|no}[,<i>]\n"
+                  "      <i>  : Only enable for thread <i>");
+}
 
-    void set(std::optional<size_t> index, std::string_view value) {
-        cfg_->set_refine_introduce(parse_bool(value), index);
-    }
+auto desc_reasons() {
+    return desc_thread("Refine reasons during propagation", DEFAULT_REFINE_REASONS);
+}
 
-    [[nodiscard]] auto get(std::optional<size_t> index) const -> std::optional<std::string_view> {
-        return flag_str(cfg_->refine_introduce(index));
-    }
+auto desc_introduce() {
+    return desc_thread("Introduce order literals when generating reasons", DEFAULT_REFINE_INTRODUCE);
+}
 
-    [[nodiscard]] auto size() const -> size_t { return cfg_->size(); }
+auto desc_chain() {
+    return desc_thread("Use closest order literal as reason", DEFAULT_PROPAGATE_CHAIN);
+}
 
-    static auto desc() {
-        return format("Introduce order literals when generating reasons [", flag_str(DEFAULT_REFINE_INTRODUCE),
-                      "]\n"
-                      "      <arg>: {yes|no}[,<i>]\n"
-                      "      <i>  : Only enable for thread <i>");
-    }
-
-  private:
-    Config *cfg_;
-};
-
-class ConfigChain {
-  public:
-    explicit ConfigChain(Config &cfg) : cfg_{&cfg} {}
-
-    void set(std::optional<size_t> index, std::string_view value) {
-        cfg_->set_propagate_chain(parse_bool(value), index);
-    }
-
-    [[nodiscard]] auto get(std::optional<size_t> index) const -> std::optional<std::string_view> {
-        return flag_str(cfg_->propagate_chain(index));
-    }
-
-    [[nodiscard]] auto size() const -> size_t { return cfg_->size(); }
-
-    static auto desc() {
-        return format("Use closest order literal as reason [", flag_str(DEFAULT_PROPAGATE_CHAIN),
-                      "]\n"
-                      "      <arg>: {yes|no}[,<i>]\n"
-                      "      <i>  : Only enable for thread <i>");
-    }
-
-  private:
-    Config *cfg_;
-};
-
-class ConfigDomains {
-  public:
-    explicit ConfigDomains(Config &cfg) : cfg_{&cfg} {}
-
-    void set(std::string_view value) { cfg_->set_domain_limit(parse_num<uint32_t>(value)); }
-
-    [[nodiscard]] auto get() const -> std::optional<std::string> { return std::to_string(cfg_->domain_limit()); }
-
-    static auto desc() {
-        return format("Restrict domains using equalities that are facts [", DEFAULT_DOMAIN_LIMIT,
-                      "]\n"
-                      "      <n>: maximum number of intervals computed per equality (0 to disable)\n"
-                      "      Note: The limit also applies to partial sums introduced by --split-sums");
-    }
-
-  private:
-    Config *cfg_;
-};
-
-class ConfigSplitSums {
-  public:
-    explicit ConfigSplitSums(Config &cfg) : cfg_{&cfg} {}
-
-    void set(std::string_view value) { cfg_->set_split_limit(parse_num<uint32_t>(value)); }
-
-    [[nodiscard]] auto get() const -> std::optional<std::string> { return std::to_string(cfg_->split_limit()); }
-
-    static auto desc() {
-        return format("Split long sum constraints using variables for partial sums [", DEFAULT_SPLIT_LIMIT,
-                      "]\n"
-                      "      <n>: split constraints with more than <n> variables (0 to disable)");
-    }
-
-  private:
-    Config *cfg_;
-};
-
-class ConfigCycles {
-  public:
-    explicit ConfigCycles(Config &cfg) : cfg_{&cfg} {}
-
-    void set(std::string_view value) { cfg_->set_cycle_limit(parse_num<uint32_t>(value)); }
-
-    [[nodiscard]] auto get() const -> std::optional<std::string> { return std::to_string(cfg_->cycle_limit()); }
-
-    static auto desc() {
-        return format("Detect cycles of sum constraints that keep tightening bounds [", DEFAULT_CYCLE_LIMIT,
-                      "]\n"
-                      "      <n>: first check after tightening a bound <n> times (0 to disable)");
-    }
-
-  private:
-    Config *cfg_;
-};
-
-class ConfigSplit {
-  public:
-    explicit ConfigSplit(Config &cfg) : cfg_{&cfg} {}
-
-    void set(std::optional<size_t> index, std::string_view value) { cfg_->set_split_all(parse_bool(value), index); }
-
-    [[nodiscard]] auto get(std::optional<size_t> index) const -> std::optional<std::string_view> {
-        return flag_str(cfg_->split_all(index));
-    }
-
-    [[nodiscard]] auto size() const -> size_t { return cfg_->size(); }
-
-    static auto desc() {
-        return format("Split all domains on total assignment [", flag_str(DEFAULT_SPLIT_ALL),
-                      "]\n"
-                      "      <arg>: {yes|no}[,<i>]\n"
-                      "      <i>  : Only enable for thread <i>");
-    }
-
-  private:
-    Config *cfg_;
-};
-
-class ConfigBool {
-  public:
-    explicit ConfigBool(bool &target) : target_{&target} {}
-
-    void set(std::string_view value) { *target_ = parse_bool(value); }
-
-    [[nodiscard]] auto get() const -> std::optional<std::string_view> { return flag_str(*target_); }
-
-  private:
-    bool *target_;
-};
-
-class ConfigMin {
-  public:
-    explicit ConfigMin(Config &cfg) : cfg_{&cfg} {}
-
-    void set(std::string_view value) { cfg_->set_min_int(parse_num<val_t>(value, MIN_VAL, MAX_VAL)); }
-
-    [[nodiscard]] auto get() const -> std::optional<std::string> {
-        std::ostringstream out;
-        out << cfg_->min_int();
-        return std::move(out).str();
-    }
-
-    static auto desc() { return format("Set minimum integer [", DEFAULT_MIN_INT, "]"); }
-
-  private:
-    Config *cfg_;
-};
-
-class ConfigMax {
-  public:
-    explicit ConfigMax(Config &cfg) : cfg_{&cfg} {}
-
-    void set(std::string_view value) { cfg_->set_max_int(parse_num<val_t>(value, MIN_VAL, MAX_VAL)); }
-
-    [[nodiscard]] auto get() const -> std::optional<std::string> {
-        std::ostringstream out;
-        out << cfg_->max_int();
-        return std::move(out).str();
-    }
-
-    static auto desc() { return format("Set maximum integer [", DEFAULT_MAX_INT, "]"); }
-
-  private:
-    Config *cfg_;
-};
+auto desc_split() {
+    return desc_thread("Split all domains on total assignment", DEFAULT_SPLIT_ALL);
+}
 
 auto desc_literals() {
     return format("Only create literals during translation but no clauses [", flag_str(DEFAULT_LITERALS_ONLY), "]");
 }
 
 auto desc_shift() {
-    return "Shift constraints into head of integrity constraints [true]";
+    return format("Shift constraints into head of integrity constraints [", flag_str(DEFAULT_SHIFT_CONSTRAINTS), "]");
 }
 
 auto desc_sort() {
@@ -707,8 +582,9 @@ auto desc_state() {
     return format("Check state invariants [", flag_str(DEFAULT_CHECK_STATE), "]");
 }
 
-template <class T> auto parser(Config &config) {
-    return [&config](std::string_view value) -> auto { T{config}.set(value); };
+//! Get a function to set the given option from the command line.
+template <class T> auto parser(T option) {
+    return [option](std::string_view value) mutable -> void { option.set(value); };
 }
 
 //! Turn the comma separated suffix of value into a thread id.
@@ -723,10 +599,12 @@ auto parse_thread(std::string_view value) -> std::pair<std::optional<clingo_id_t
     return {std::nullopt, value};
 }
 
-template <class T> auto parser_thread(Config &config) {
-    return [&config](std::string_view value) -> auto {
+//! Get a function to set the given option for one or all threads from the
+//! command line.
+template <class T> auto parser_thread(T option) {
+    return [option](std::string_view value) mutable -> void {
         auto [index, span] = parse_thread(value);
-        T{config}.set(index, span);
+        option.set(index, span);
     };
 }
 
@@ -772,30 +650,30 @@ struct clingcon_theory {
             auto ctl = Clingo::Control{control, true};
             auto cnf = ctl.config();
             cnf.add("clingcon", "CSP Options");
-            cnf.add("clingcon.shift_constraints", desc_shift(), ConfigBool{theory->shift_constraints});
-            cnf.add("clingcon.sort_constraints", desc_sort(), ConfigBool{theory_cfg.sort_constraints});
-            cnf.add("clingcon.translate_clauses", ConfigClause::desc(), ConfigClause{theory_cfg});
-            cnf.add("clingcon.literals_only", desc_literals(), ConfigBool{theory_cfg.literals_only});
-            cnf.add("clingcon.translate_pb", ConfigBP::desc(), ConfigBP{theory_cfg});
-            cnf.add("clingcon.translate_distinct", ConfigDistinct::desc(), ConfigDistinct{theory_cfg});
-            cnf.add("clingcon.translate_opt", ConfigOpt::desc(), ConfigOpt{theory_cfg});
-            cnf.add("clingcon.add_order_clauses", desc_order(), ConfigBool{theory_cfg.add_order_clauses});
-            cnf.add("clingcon.opt_scheme", ConfigOptScheme::desc(), ConfigOptScheme{theory_cfg});
+            cnf.add("clingcon.shift_constraints", desc_shift(), ConfigRef{theory->shift_constraints});
+            cnf.add("clingcon.sort_constraints", desc_sort(), ConfigRef{theory_cfg.sort_constraints});
+            cnf.add("clingcon.translate_clauses", desc_clauses(), ConfigClause{theory_cfg});
+            cnf.add("clingcon.literals_only", desc_literals(), ConfigRef{theory_cfg.literals_only});
+            cnf.add("clingcon.translate_pb", desc_pb(), ConfigBP{theory_cfg});
+            cnf.add("clingcon.translate_distinct", desc_distinct(), ConfigDistinct{theory_cfg});
+            cnf.add("clingcon.translate_opt", desc_opt(), ConfigOpt{theory_cfg});
+            cnf.add("clingcon.add_order_clauses", desc_order(), ConfigRef{theory_cfg.add_order_clauses});
+            cnf.add("clingcon.opt_scheme", desc_opt_scheme(), ConfigOptScheme{theory_cfg});
             cnf.add("clingcon.opt_limit", ConfigOptLimit::desc(), ConfigOptLimit{theory_cfg});
-            cnf.add("clingcon.min_int", ConfigMin::desc(), ConfigMin{theory_cfg});
-            cnf.add("clingcon.max_int", ConfigMax::desc(), ConfigMax{theory_cfg});
-            cnf.add("clingcon.check_solution", desc_solution(), ConfigBool{theory_cfg.check_solution});
-            cnf.add("clingcon.check_state", desc_state(), ConfigBool{theory_cfg.check_state});
-            cnf.add("clingcon.order_heuristic", ConfigHeuristic::desc(), ConfigHeuristic{theory_cfg});
-            cnf.add("clingcon.sign_value", ConfigSign::desc(), ConfigSign{theory_cfg});
-            cnf.add("clingcon.sign_opt", ConfigSignOpt::desc(), ConfigSignOpt{theory_cfg});
-            cnf.add("clingcon.refine_reasons", ConfigReason::desc(), ConfigReason{theory_cfg});
-            cnf.add("clingcon.refine_introduce", ConfigIntroduce::desc(), ConfigIntroduce{theory_cfg});
-            cnf.add("clingcon.propagate_chain", ConfigChain::desc(), ConfigChain{theory_cfg});
-            cnf.add("clingcon.propagate_domains", ConfigDomains::desc(), ConfigDomains{theory_cfg});
-            cnf.add("clingcon.split_sums", ConfigSplitSums::desc(), ConfigSplitSums{theory_cfg});
-            cnf.add("clingcon.detect_cycles", ConfigCycles::desc(), ConfigCycles{theory_cfg});
-            cnf.add("clingcon.split_all", ConfigSplit::desc(), ConfigSplit{theory_cfg});
+            cnf.add("clingcon.min_int", desc_min(), ConfigMin{theory_cfg});
+            cnf.add("clingcon.max_int", desc_max(), ConfigMax{theory_cfg});
+            cnf.add("clingcon.check_solution", desc_solution(), ConfigRef{theory_cfg.check_solution});
+            cnf.add("clingcon.check_state", desc_state(), ConfigRef{theory_cfg.check_state});
+            cnf.add("clingcon.order_heuristic", desc_heuristic(), ConfigHeuristic{theory_cfg});
+            cnf.add("clingcon.sign_value", desc_sign(), ConfigSign{theory_cfg});
+            cnf.add("clingcon.sign_opt", desc_sign_opt(), ConfigRef{theory_cfg.sign_minimize});
+            cnf.add("clingcon.refine_reasons", desc_reasons(), ConfigReason{theory_cfg});
+            cnf.add("clingcon.refine_introduce", desc_introduce(), ConfigIntroduce{theory_cfg});
+            cnf.add("clingcon.propagate_chain", desc_chain(), ConfigChain{theory_cfg});
+            cnf.add("clingcon.propagate_domains", desc_domains(), ConfigDomains{theory_cfg});
+            cnf.add("clingcon.split_sums", desc_split_sums(), ConfigSplitSums{theory_cfg});
+            cnf.add("clingcon.detect_cycles", desc_cycles(), ConfigCycles{theory_cfg});
+            cnf.add("clingcon.split_all", desc_split(), ConfigSplit{theory_cfg});
             ctl.parse_string(Clingcon::THEORY);
         }
         CLINGO_CATCH;
@@ -915,32 +793,31 @@ struct clingcon_theory {
             // translation
             opts.add_flag(group, "shift-constraints", desc_shift(), theory->shift_constraints);
             opts.add_flag(group, "sort-constraints", desc_sort(), config.sort_constraints);
-            opts.add(group, "translate-clauses", ConfigClause::desc(), parser<ConfigClause>(config), false,
-                     "<n>[,<m>]");
+            opts.add(group, "translate-clauses", desc_clauses(), parser(ConfigClause{config}), false, "<n>[,<m>]");
             opts.add_flag(group, "literals-only", desc_literals(), config.literals_only);
-            opts.add(group, "translate-pb", ConfigBP::desc(), parser<ConfigBP>(config), false, "<r>");
-            opts.add(group, "translate-distinct", ConfigDistinct::desc(), parser<ConfigDistinct>(config), false, "<n>");
-            opts.add(group, "translate-opt", ConfigOpt::desc(), parser<ConfigOpt>(config), false, "<n>");
+            opts.add(group, "translate-pb", desc_pb(), parser(ConfigBP{config}), false, "<r>");
+            opts.add(group, "translate-distinct", desc_distinct(), parser(ConfigDistinct{config}), false, "<n>");
+            opts.add(group, "translate-opt", desc_opt(), parser(ConfigOpt{config}), false, "<n>");
             opts.add_flag(group, "add-order-clauses", desc_order(), config.add_order_clauses);
 
             // propagation
-            opts.add(group, "opt-scheme", ConfigOptScheme::desc(), parser<ConfigOptScheme>(config));
-            opts.add(group, "opt-limit", ConfigOptLimit::desc(), parser<ConfigOptLimit>(config), false,
+            opts.add(group, "opt-scheme", desc_opt_scheme(), parser(ConfigOptScheme{config}));
+            opts.add(group, "opt-limit", ConfigOptLimit::desc(), parser(ConfigOptLimit{config}), false,
                      "<n>[,<f>[,<g>]]");
-            opts.add(group, "order-heuristic", ConfigHeuristic::desc(), parser_thread<ConfigHeuristic>(config), true);
-            opts.add(group, "sign-value", ConfigSign::desc(), parser_thread<ConfigSign>(config), true);
-            opts.add(group, "sign-opt", ConfigSignOpt::desc(), parser<ConfigSignOpt>(config));
-            opts.add(group, "refine-reasons", ConfigReason::desc(), parser_thread<ConfigReason>(config), true);
-            opts.add(group, "refine-introduce", ConfigIntroduce::desc(), parser_thread<ConfigIntroduce>(config), true);
-            opts.add(group, "propagate-chain", ConfigChain::desc(), parser_thread<ConfigChain>(config), true);
-            opts.add(group, "propagate-domains", ConfigDomains::desc(), parser<ConfigDomains>(config), false, "<n>");
-            opts.add(group, "split-sums", ConfigSplitSums::desc(), parser<ConfigSplitSums>(config), false, "<n>");
-            opts.add(group, "detect-cycles", ConfigCycles::desc(), parser<ConfigCycles>(config), false, "<n>");
-            opts.add(group, "split-all", ConfigSplit::desc(), parser_thread<ConfigSplit>(config), true);
+            opts.add(group, "order-heuristic", desc_heuristic(), parser_thread(ConfigHeuristic{config}), true);
+            opts.add(group, "sign-value", desc_sign(), parser_thread(ConfigSign{config}), true);
+            opts.add(group, "sign-opt", desc_sign_opt(), parser(ConfigRef{config.sign_minimize}));
+            opts.add(group, "refine-reasons", desc_reasons(), parser_thread(ConfigReason{config}), true);
+            opts.add(group, "refine-introduce", desc_introduce(), parser_thread(ConfigIntroduce{config}), true);
+            opts.add(group, "propagate-chain", desc_chain(), parser_thread(ConfigChain{config}), true);
+            opts.add(group, "propagate-domains", desc_domains(), parser(ConfigDomains{config}), false, "<n>");
+            opts.add(group, "split-sums", desc_split_sums(), parser(ConfigSplitSums{config}), false, "<n>");
+            opts.add(group, "detect-cycles", desc_cycles(), parser(ConfigCycles{config}), false, "<n>");
+            opts.add(group, "split-all", desc_split(), parser_thread(ConfigSplit{config}), true);
 
             // hidden/debug
-            opts.add(group, "@2,min-int", ConfigMin::desc(), parser<ConfigMin>(config), false, "<i>");
-            opts.add(group, "@2,max-int", ConfigMax::desc(), parser<ConfigMax>(config), false, "<i>");
+            opts.add(group, "@2,min-int", desc_min(), parser(ConfigMin{config}), false, "<i>");
+            opts.add(group, "@2,max-int", desc_max(), parser(ConfigMax{config}), false, "<i>");
             opts.add_flag(group, "@2,check-solution", desc_solution(), config.check_solution);
             opts.add_flag(group, "@2,check-state", desc_state(), config.check_state);
 
@@ -1046,7 +923,7 @@ struct clingcon_theory {
     Propagator propagator{lib};
     Clingo::Options::ParserList parsers;
     RewriteState rewrite_state;
-    bool shift_constraints{true};
+    bool shift_constraints{DEFAULT_SHIFT_CONSTRAINTS};
     bool registered{false};
     bool initialized{false};
     bool can_decide{false};
