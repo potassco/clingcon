@@ -314,6 +314,8 @@ TEST_CASE_METHOD(Fixture, "parsing transform") {
     REQUIRE(transform("&sum{ X : p(X,Y) } = 0.") == "&__sum_h { X,Y: p(X,Y) } = 0.");
     REQUIRE(transform("&sum{ X : p(X,Y); X : q(X,Y) } = 0.") == "&__sum_h { X,0,Y: p(X,Y); X,1,Y: q(X,Y) } = 0.");
     REQUIRE(transform("&sum{ X : p(X,_) } = 0.") == "&__sum_h { X,__CLINGCON_0: p(X,__CLINGCON_0) } = 0.");
+    REQUIRE(transform("&sum{ X : p(X,_) } = 0 :- q(__CLINGCON_0).") ==
+            "&__sum_h { X,__CLINGCON_1: p(X,__CLINGCON_1) } = 0 :- q(__CLINGCON_0).");
     REQUIRE(transform("&sum{ x : p(X), not q(X,_) } = 0.") == "&__sum_h { x,X: p(X), not q(X,_) } = 0.");
     REQUIRE(transform("&sum { 1:p(1..10,X;Y) } <= 5.") ==
             "&__sum_h { 1,0,X,__CLINGCON_0: p(__CLINGCON_0,X), __CLINGCON_0=1..10; 1,1,Y: p(Y) } <= 5.");

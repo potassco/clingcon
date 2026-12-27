@@ -382,25 +382,28 @@ class Unpooler {
 //! literals in the condition of an element by fresh variables.
 //!
 //! Intervals and external functions are bound by additional comparisons. This
-//! way, the fresh variables can be added to the tuple of the element.
-auto lift(Clingo::Library const &lib, Clingo::AST::Node const &elem) -> Clingo::AST::Node {
+//! way, the fresh variables can be added to the tuple of the element. Their
+//! names do not occur in the given statement.
+auto lift(Clingo::Library const &lib, Clingo::AST::Node const &stm, Clingo::AST::Node const &elem)
+    -> Clingo::AST::Node {
     using namespace Clingo::AST;
     std::vector<Node> lifted;
+    std::optional<VarSet> used;
     int number = 0;
     bool positive = false;
     auto fresh = [&](Node const &node) -> Node {
-        return Node::create<NodeType::term_variable>(lib, node.location(Attribute::location),
-                                                     "__CLINGCON_" + std::to_string(number++), false);
+        if (!used.has_value()) {
+            collect_variables(used.emplace(), stm);
+        }
+        std::string name;
+        do {
+            name = "__CLINGCON_" + std::to_string(number++);
+        } while (used->contains(name));
+        return Node::create<NodeType::term_variable>(lib, node.location(Attribute::location), name, false);
     };
     Transformer trans = [&](Node const &node) -> std::optional<Node> {
         auto type = node.type();
-        auto outer = positive;
-        if (type == NodeType::literal_symbolic || type == NodeType::literal_comparison ||
-            type == NodeType::literal_boolean) {
-            positive = type == NodeType::literal_symbolic && node.number(Attribute::sign) == Sign::no_sign;
-        }
         auto sub = node.accept(lib, trans);
-        positive = outer;
         auto const &cur = sub.has_value() ? *sub : node;
         if ((type == NodeType::term_binary_operation &&
              cur.number(Attribute::operator_type) == BinaryOperator::interval) ||
@@ -419,6 +422,7 @@ auto lift(Clingo::Library const &lib, Clingo::AST::Node const &elem) -> Clingo::
     auto condition = elem.nodes(Attribute::condition);
     bool changed = false;
     for (auto &lit : condition) {
+        positive = lit.type() == NodeType::literal_symbolic && lit.number(Attribute::sign) == Sign::no_sign;
         if (auto res = trans(lit); res.has_value()) {
             lit = *res;
             changed = true;
@@ -449,18 +453,19 @@ auto lift(Clingo::Library const &lib, Clingo::AST::Node const &elem) -> Clingo::
 //! are appended to the tuples to keep directives and instances of program
 //! parts apart.
 template <Clingo::AST::NodeType T>
-auto rewrite_elements(Clingo::Library const &lib, Clingo::AST::Node const &atom, std::optional<size_t> directive,
-                      std::span<std::string const> params) -> Clingo::AST::Node {
+auto rewrite_elements(Clingo::Library const &lib, Clingo::AST::Node const &stm, Clingo::AST::Node const &atom,
+                      std::optional<size_t> directive, std::span<std::string const> params) -> Clingo::AST::Node {
     using namespace Clingo::AST;
     auto unpooler = Unpooler{lib};
     std::vector<Node> elems;
     for (auto const &elem : atom.nodes(Attribute::elements)) {
         for (auto const &condition : unpooler.unpool(elem.nodes(Attribute::condition))) {
-            elems.emplace_back(lift(lib, elem.update<NodeType::theory_atom_element>(lib, [&]<Attribute Attr>() -> auto {
-                if constexpr (Attr == Attribute::condition) {
-                    return condition;
-                }
-            })));
+            elems.emplace_back(
+                lift(lib, stm, elem.update<NodeType::theory_atom_element>(lib, [&]<Attribute Attr>() -> auto {
+                    if constexpr (Attr == Attribute::condition) {
+                        return condition;
+                    }
+                })));
         }
     }
     bool enumerate = elems.size() > 1;
@@ -507,8 +512,8 @@ auto rewrite_elements(Clingo::Library const &lib, Clingo::AST::Node const &atom,
 //! Tag sum-like theory atoms and rewrite the elements of theory atoms to
 //! obtain multiset semantics.
 template <Clingo::AST::NodeType T>
-auto rewrite_atom(Clingo::Library const &lib, Clingo::AST::Node const &atom, RewriteState &state)
-    -> std::optional<Clingo::AST::Node> {
+auto rewrite_atom(Clingo::Library const &lib, Clingo::AST::Node const &stm, Clingo::AST::Node const &atom,
+                  RewriteState &state) -> std::optional<Clingo::AST::Node> {
     auto term = atom.node(Clingo::AST::Attribute::name);
     if (!match_constant(term, "sum", "nsum", "diff", "distinct", "disjoint", "minimize", "maximize")) {
         return std::nullopt;
@@ -517,7 +522,7 @@ auto rewrite_atom(Clingo::Library const &lib, Clingo::AST::Node const &atom, Rew
     if (match_constant(term, "minimize", "maximize")) {
         directive = state.directives++;
     }
-    auto res = rewrite_elements<T>(lib, atom, directive, state.params);
+    auto res = rewrite_elements<T>(lib, stm, atom, directive, state.params);
     if (match_constant(term, "sum", "nsum", "diff")) {
         res = res.template update<T>(lib, Update<T>{lib, term});
     }
@@ -525,20 +530,20 @@ auto rewrite_atom(Clingo::Library const &lib, Clingo::AST::Node const &atom, Rew
 }
 
 //! Rewrite all theory atoms in head and body.
-auto rewrite_theory(Clingo::Library const &lib, Clingo::AST::Node const &ast, RewriteState &state)
+auto rewrite_theory(Clingo::Library const &lib, Clingo::AST::Node const &stm, RewriteState &state)
     -> std::optional<Clingo::AST::Node> {
     using namespace Clingo::AST;
     using T = NodeType;
     Transformer trans = [&](Clingo::AST::Node const &ast) -> std::optional<Node> {
         if (ast.type() == T::body_theory_atom) {
-            return rewrite_atom<T::body_theory_atom>(lib, ast, state);
+            return rewrite_atom<T::body_theory_atom>(lib, stm, ast, state);
         }
         if (ast.type() == T::head_theory_atom) {
-            return rewrite_atom<T::head_theory_atom>(lib, ast, state);
+            return rewrite_atom<T::head_theory_atom>(lib, stm, ast, state);
         }
         return ast.accept(lib, trans);
     };
-    return trans(ast);
+    return trans(stm);
 }
 
 } // namespace
