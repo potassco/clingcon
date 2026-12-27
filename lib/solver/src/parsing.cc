@@ -559,48 +559,12 @@ template <class F>
     return Clingo::Number(f(ea.number(), eb.number()));
 }
 
-inline auto unquote(std::string_view str) -> std::string {
-    std::string res;
-    bool slash = false;
-    if (str.size() >= 2 && str.front() == '"' && str.back() == '"') {
-        str = str.substr(1, str.size() - 2);
-    }
-    for (char c : str) {
-        if (slash) {
-            switch (c) {
-                case 'n': {
-                    res.push_back('\n');
-                    break;
-                }
-                case '\\': {
-                    res.push_back('\\');
-                    break;
-                }
-                case '"': {
-                    res.push_back('"');
-                    break;
-                }
-                default: {
-                    assert(false);
-                    break;
-                }
-            }
-            slash = false;
-        } else if (c == '\\') {
-            slash = true;
-        } else {
-            res.push_back(c);
-        }
-    }
-    return res;
-}
-
 auto evaluate(Clingo::Library const &lib, Clingo::TheoryTerm const &term) -> Clingo::Symbol {
     check_syntax(!match(term, "@", 2), "Invalid Syntax: unexpected operator @");
     if (term.type() == Clingo::TheoryTermType::symbol) {
         auto name = term.name();
-        if (!name.empty() && name.front() == '"' && name.back() == '"') {
-            return Clingo::String(lib, unquote(name));
+        if (name.starts_with('"') || name.starts_with('#')) {
+            return Clingo::parse_term(lib, name); // strings, #inf, and #sup
         }
         return Clingo::Function(lib, name, {});
     }

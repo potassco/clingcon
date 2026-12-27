@@ -400,6 +400,14 @@ TEST_CASE_METHOD(Fixture, "parsing precedence") {
     REQUIRE(parse("&minimize { x@ - 2**2 }.") == "#minimize { 1*x@-4 }.");
 }
 
+TEST_CASE_METHOD(Fixture, "parsing strings") {
+    for (auto const *str : {R"("")", R"("a b")", R"("a\"b\\c\nd\te")"}) {
+        auto expected = std::string{"2 -> 1*"} + str + " <= 0.";
+        REQUIRE(parse(std::string{"&sum { "} + str + " } <= 0.") == expected);
+    }
+    REQUIRE(parse(R"(&sum { "\u{41}" } <= 0.)") == R"(2 -> 1*"A" <= 0.)");
+}
+
 TEST_CASE_METHOD(Fixture, "parsing diff") {
     REQUIRE(parse("&diff { x - z } <= 0.") == "2 -> 1*x + -1*z <= 0.");
     REQUIRE(parse("a :- &diff { x - z } <= 0.") == "2 -> 1*x + -1*z <= 0."
