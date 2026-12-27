@@ -638,15 +638,7 @@ class ConfigBool {
   public:
     explicit ConfigBool(bool &target) : target_{&target} {}
 
-    void set(std::string_view value) {
-        if (iequals(value, "no") || iequals(value, "off") || iequals(value, "0")) {
-            *target_ = false;
-        } else if (iequals(value, "yes") || iequals(value, "on") || iequals(value, "1")) {
-            *target_ = true;
-        } else {
-            throw std::invalid_argument("invalid boolean value");
-        }
-    }
+    void set(std::string_view value) { *target_ = parse_bool(value); }
 
     [[nodiscard]] auto get() const -> std::optional<std::string_view> { return flag_str(*target_); }
 

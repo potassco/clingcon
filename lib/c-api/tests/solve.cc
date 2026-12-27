@@ -461,6 +461,8 @@ TEST_CASE_METHOD(Fixture, "configuration values", "[clingo]") {
           "clingcon.refine_introduce", "clingcon.propagate_chain", "clingcon.split_all"}) {
         check(key, "no", "no");
         check(key, "yes", "yes");
+        check(key, "false", "no");
+        check(key, "true", "yes");
     }
     check("clingcon.translate_clauses", "10,20", "10,20");
     check("clingcon.translate_pb", "0.5", "0.5");
