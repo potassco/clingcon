@@ -29,6 +29,7 @@
 - add option `--split-sums` to split long sum constraints using variables for partial sums, which can speed up knapsack-like problems (off by default)
 - avoid enumerating domains of variables for equalities in bodies (#95)
 - propagate short sum constraints first and let further constraints use tightened bounds right away
+- add support for compiling to WebAssembly to run clingcon in the browser (`CLINGCON_BUILD_WEB`)
 - drop unnecessary literals from reasons of sum constraints, which can speed up knapsack-like problems (`--refine-reasons`)
 - detect cycles of sum constraints that tighten each other's bounds in small steps (`--detect-cycles`, reported as `Cycles` in the statistics)
 - prefer values with small costs for variables in objectives and optionally also follow constraints (`--sign-opt`)

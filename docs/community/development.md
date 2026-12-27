@@ -37,6 +37,31 @@ The following CMake options are useful during development:
 Furthermore, option `--check-state` of *clingcon* checks invariants of the
 solver during the search.
 
+## WebAssembly
+
+The solver can be compiled to WebAssembly to run it in the browser. This needs
+the [Emscripten] SDK and a static version of *clingo* compiled with it. To build
+and install the latter below directory `prefix`, run the following commands in
+the root directory of *clingo*:
+
+```console
+emcmake cmake -B build/web -DCMAKE_BUILD_TYPE=Release -DCLINGO_BUILD_WEB=On -DCMAKE_INSTALL_PREFIX="$PWD/prefix"
+cmake --build build/web
+cmake --install build/web
+```
+
+Afterward, build *clingcon* passing the absolute path to the directory above:
+
+```console
+emcmake cmake -B build/web -DCMAKE_BUILD_TYPE=Release -DCLINGCON_BUILD_WEB=On -Dclingo_DIR=<prefix>/lib/cmake/clingo
+cmake --build build/web
+```
+
+This creates files `clingcon.js` and `clingcon.wasm` in folder
+`build/web/bin/web`. The module provides a function `run_default`, which behaves
+like the command line application. It supports neither threads nor Python
+scripts. The test in `web/tests/run.cjs` shows how to use it.
+
 ## Code Style
 
 The repository uses [pre-commit] to check formatting and to run linters:
@@ -87,6 +112,7 @@ zensical serve
 
 [CMake]: https://cmake.org
 [compdb]: https://github.com/Sarcasm/compdb
+[Emscripten]: https://emscripten.org
 [gperftools]: https://gperftools.github.io/gperftools/cpuprofile.html
 [pre-commit]: https://pre-commit.com
 [Zensical]: https://zensical.org

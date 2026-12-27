@@ -38,7 +38,7 @@ else
 	cmake_options += -DCMAKE_BUILD_TYPE="Release"
 endif
 
-.PHONY: all test compdb configure
+.PHONY: all test compdb configure web
 
 all: configure
 	$(MAKE) -C "build/$(BUILD_TYPE)"
@@ -48,6 +48,17 @@ test: all
 
 %: configure
 	$(MAKE) -C "build/$(BUILD_TYPE)" "$@"
+
+# NOTE: requires a static version of clingo compiled with emscripten
+web: SHELL := bash
+web:
+	. emsdk_env.sh && emcmake cmake -S . -B build/$@ \
+		-DCMAKE_BUILD_TYPE=Release \
+		-DCLINGCON_BUILD_WEB=On \
+		-DCLINGCON_BUILD_TESTS=On \
+		$(if $(POTASSCO_PREFIX),-Dclingo_DIR="$(POTASSCO_PREFIX)/$@/lib/cmake/clingo")
+	$(MAKE) -C build/$@
+	ctest --test-dir build/$@ --output-on-failure
 
 compdb: configure
 	compdb -p "build/$(BUILD_TYPE)" list -1 > compile_commands.json

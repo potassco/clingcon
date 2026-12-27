@@ -154,6 +154,17 @@ inline auto create_configs(val_t min_int = Clingcon::DEFAULT_MIN_INT, val_t max_
 //! Remove this once the problem is fixed in clasp.
 constexpr std::string_view OPT_STRATEGY = "--opt-strategy=bb";
 
+//! Get the option to select the number of threads.
+//!
+//! Note: There are no threads on WebAssembly.
+constexpr auto thread_option([[maybe_unused]] std::string_view threads) -> std::string_view {
+#ifdef __EMSCRIPTEN__
+    return "-t1";
+#else
+    return threads;
+#endif
+}
+
 //! Option to not share short clauses among threads via the implication graph.
 //!
 //! Note: With more than one thread, short clauses that should only hold in the
@@ -166,7 +177,7 @@ struct Fixture {
 
     auto solve(Config &config, std::string const &str) -> S {
 
-        Clingo::Control ctl{lib, {"100", "--opt-mode=optN", "-t8", OPT_STRATEGY, LEARN_EXPLICIT}};
+        Clingo::Control ctl{lib, {"100", "--opt-mode=optN", thread_option("-t8"), OPT_STRATEGY, LEARN_EXPLICIT}};
         auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
         prp.config() = config;
         auto hnd = SolveEventHandler{prp};
@@ -240,7 +251,7 @@ struct Fixture {
 
     auto solve_multi(Config const &config, std::string const &str, Clingo::PartList parts,
                      std::string_view threads = "-t8") -> S {
-        std::vector<std::string_view> opts{"0", threads, LEARN_EXPLICIT};
+        std::vector<std::string_view> opts{"0", thread_option(threads), LEARN_EXPLICIT};
         Clingo::Control ctl{lib, opts};
         auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
         prp.config() = config;
@@ -292,7 +303,7 @@ struct Fixture {
     }
 
     auto solve_opt(Config const &config, std::string const &str, Clingo::PartList parts, bool null_enum) -> O {
-        std::vector<std::string_view> opts{"0", "-t8", OPT_STRATEGY, LEARN_EXPLICIT};
+        std::vector<std::string_view> opts{"0", thread_option("-t8"), OPT_STRATEGY, LEARN_EXPLICIT};
         if (null_enum) {
             opts.emplace_back("--enum-mode=user");
         }

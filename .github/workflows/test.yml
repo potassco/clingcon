@@ -82,6 +82,75 @@ jobs:
           CIBW_ENVIRONMENT: PIP_EXTRA_INDEX_URL=https://test.pypi.org/simple/
           CIBW_INHERIT: "environment: append"
 
+  # NOTE: the version of emscripten is part of the key because its libraries are
+  # not compatible with each other
+  web-test:
+    runs-on: ubuntu-latest
+    env:
+      EMSDK_VERSION: 7.0.1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Checkout clingo
+        id: clingo
+        uses: actions/checkout@v6
+        with:
+          repository: potassco/clingo
+          ref: wip-20
+          path: clingo
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build re2c
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSDK_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSDK_VERSION"
+
+      - name: Cache clingo
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: install
+          key: clingo-web-${{ env.EMSDK_VERSION }}-${{ steps.clingo.outputs.commit }}-${{ hashFiles('.github/workflows/test.yml') }}
+
+      - name: Build clingo
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcmake cmake -S clingo -B build-clingo -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/install" \
+            -DCLINGO_BUILD_WEB=On \
+            -DCLINGO_BUILD_APP=Off \
+            -DCLINGO_BUILD_EXAMPLES=Off \
+            -DCLASP_BUILD_APP=Off
+          cmake --build build-clingo
+          cmake --install build-clingo
+
+      - name: Configure
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcmake cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -Dclingo_DIR="$PWD/install/lib/cmake/clingo" \
+            -DCLINGCON_BUILD_WEB=On \
+            -DCLINGCON_BUILD_TESTS=On
+
+      - name: Build
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          cmake --build build
+
+      - name: Test
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          ctest --test-dir build --output-on-failure --timeout 120 -j "$(nproc)"
+
   # NOTE: clingo is instrumented, too; its flags are propagated to clingcon via
   # the interface of the installed library
   sanitizer-test:
