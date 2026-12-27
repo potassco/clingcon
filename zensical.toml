@@ -6,7 +6,11 @@ site_dir = "site"
 repo_name = "potassco/clingcon"
 repo_url = "https://github.com/potassco/clingcon"
 edit_uri = "edit/wip-20/docs/"
-copyright = "Copyright &copy; 2020-2026 Potassco"
+copyright = """
+Copyright &copy; 2020-2026 Potassco
+&middot; <a href="https://potassco.org/privacy/">Privacy Policy</a>
+&middot; <a href="https://potassco.org/imprint/">Legal Notice</a>
+"""
 extra_css = ["assets/css/extra.css", "assets/demo/demo.css"]
 extra_javascript = ["assets/demo/demo.js"]
 
