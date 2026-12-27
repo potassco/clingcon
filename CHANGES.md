@@ -11,7 +11,8 @@
 - fix distinct constraints with elements that have equal fixed values
 - evaluate `/`, `\`, and `**` in constant terms like clingo
 - fix `&dom` directives with empty domains, which were ignored
-- name the affected atom in error messages
+- name the affected atom or objective in error messages
+- reject signatures with signs in `&show` directives, as in `&show { -x/0 }`
 - reject `#inf` and `#sup` where variables are expected
 - fix strings with escape sequences in names of variables
 - fix `&show` directives changing solutions by adding variables, as in `&show { x }` if `x` does not occur elsewhere
@@ -30,6 +31,11 @@
 - detect cycles of sum constraints that tighten each other's bounds in small steps (`--detect-cycles`, reported as `Cycles` in the statistics)
 - prefer values with small costs for variables in objectives and optionally also follow constraints (`--sign-opt`)
 - select `--enum-mode=user` in the `clingcon` application when optimizing, which often speeds up the search for objectives that are not translated
+- also shift `&nsum` constraints into heads of integrity constraints (`--shift-constraints`)
+- fix assignments obtained via the API, which could miss variables added in later solving steps
+- check bounds set via the configuration and accept the same values for all flags
+- warn if `order_heuristic` or `opt_scheme` are selected after solving first via the configuration
+- raise an error if a theory object is registered with more than one control object
 - report costs in the statistics as array `Costs` with one value per priority (replaces `Cost`); calls without solutions keep the previous values
 - translate small objectives by default (`--translate-opt=10000`); their costs are printed as `Optimization` instead of `Cost`
 - warn about mixing `#minimize` with `&minimize` constraints that are not translated

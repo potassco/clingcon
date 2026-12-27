@@ -53,6 +53,22 @@ The theory is prepared and receives models and statistics automatically. The
 incremental mode (`#include <incmode>.`) is supported, too. The `pyclingcon`
 command of the Python package works like `clingcon` and always supports scripts.
 
+## Elements and conditions
+
+Unlike in clingo's aggregates, each element of a theory atom counts, even if it
+is equal to another one. The same holds for the ground instances of an element.
+For example, given facts `p(1..2)`, the following constraints are equivalent:
+
+    &sum { x; x } = 2.
+    &sum { x : p(X) } = 2.
+    &sum { 2*x } = 2.
+
+Elements of `&sum` constraints and objectives can have conditions that are not
+facts. Such elements contribute nothing if their condition is false:
+
+    { p(1..2) }.
+    &sum { X*x : p(X) } <= 10.
+
 ## Heuristic directives
 
 With option `--order-heuristic=directives`, clingcon follows directives that
