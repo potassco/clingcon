@@ -87,10 +87,10 @@ template <typename... Views> auto match_constant(Clingo::AST::Node const &ast, V
     }
 }
 
-//! Shift difference constraints in integrity constraints to the head.
+//! Shift constraints in integrity constraints to the head.
 //!
-//! Moves the first difference constraint in the body of a rule into the head of an
-//! integrity constraint.
+//! Moves the first (nonlinear) sum or difference constraint in the body of an
+//! integrity constraint into its head.
 auto shift_rule(Clingo::Library const &lib, Clingo::AST::Node ast) -> Clingo::AST::Node {
     using namespace Clingo::AST;
     if (ast.type() != NodeType::statement_rule) {
@@ -117,7 +117,7 @@ auto shift_rule(Clingo::Library const &lib, Clingo::AST::Node ast) -> Clingo::AS
             continue;
         }
         auto name = lit.node(Attribute::name);
-        if (!match_constant(name, "diff", "sum")) {
+        if (!match_constant(name, "sum", "nsum", "diff")) {
             continue;
         }
         auto elems = lit.nodes(Attribute::elements);

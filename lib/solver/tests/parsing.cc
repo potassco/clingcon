@@ -310,6 +310,7 @@ TEST_CASE_METHOD(Fixture, "parsing transform") {
     REQUIRE(transform(":- &sum{ } = 0.") == "&__sum_h { } != 0.");
     REQUIRE(transform(":- &sum{ } = 0, &sum{ } = 1.") == "&__sum_h { } != 0 :- &__sum_b { } = 1.");
 
+    REQUIRE(transform(":- &nsum{ x*y } = 0.") == "&__nsum_h { x * y } != 0.");
     REQUIRE(transform("&sum{ X } = 0.") == "&__sum_h { X } = 0.");
     REQUIRE(transform("&sum{ X : p(X,Y) } = 0.") == "&__sum_h { X,Y: p(X,Y) } = 0.");
     REQUIRE(transform("&sum{ X : p(X,Y); X : q(X,Y) } = 0.") == "&__sum_h { X,0,Y: p(X,Y); X,1,Y: q(X,Y) } = 0.");
