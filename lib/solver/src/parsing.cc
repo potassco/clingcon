@@ -134,7 +134,10 @@ auto shift_rule(Clingo::Library const &lib, Clingo::AST::Node ast) -> Clingo::AS
         }
         auto elems = lit.nodes(Attribute::elements);
         auto guard = lit.optional_node(Attribute::right);
-        check_syntax(guard.has_value());
+        if (!guard.has_value()) {
+            // reported when parsing the ground atom
+            continue;
+        }
         if (lit.number(Attribute::sign) != Sign::single) {
             // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
             guard = guard->update<NodeType::theory_right_guard>(lib, [&]<Attribute Attr>() -> auto {
@@ -552,10 +555,11 @@ auto rewrite_theory(Clingo::Library const &lib, Clingo::AST::Node const &ast, Re
 template <class F>
 [[nodiscard]] auto evaluate(Clingo::Library const &lib, Clingo::TheoryTerm const &a, Clingo::TheoryTerm const &b, F f)
     -> Clingo::Symbol {
+    auto const *message = "Invalid Syntax: arithmetic operations need integers";
     auto ea = evaluate(lib, a);
-    check_syntax(ea.type() == Clingo::SymbolType::number);
+    check_syntax(ea.type() == Clingo::SymbolType::number, message);
     auto eb = evaluate(lib, b);
-    check_syntax(eb.type() == Clingo::SymbolType::number);
+    check_syntax(eb.type() == Clingo::SymbolType::number, message);
     return Clingo::Number(f(ea.number(), eb.number()));
 }
 
@@ -600,10 +604,10 @@ auto evaluate(Clingo::Library const &lib, Clingo::TheoryTerm const &term) -> Cli
         if (ea.type() == Clingo::SymbolType::function && !ea.name().empty()) {
             return Clingo::Function(lib, ea.name(), ea.arguments(), !ea.is_positive());
         }
-        return throw_syntax_error<Clingo::Symbol>();
+        return throw_syntax_error<Clingo::Symbol>("Invalid Syntax: invalid argument for unary minus");
     }
 
-    check_syntax(!match(term, "..", 2));
+    check_syntax(!match(term, "..", 2), "Invalid Syntax: unexpected operator ..");
 
     if (term.type() == Clingo::TheoryTermType::tuple || term.type() == Clingo::TheoryTermType::function) {
         std::vector<Clingo::Symbol> args;
@@ -615,7 +619,7 @@ auto evaluate(Clingo::Library const &lib, Clingo::TheoryTerm const &term) -> Cli
                                                             : Clingo::Function(lib, term.name(), args);
     }
 
-    return throw_syntax_error<Clingo::Symbol>();
+    return throw_syntax_error<Clingo::Symbol>("Invalid Syntax: unexpected term");
 }
 
 //! Check if the given symbol can be the name of a variable.
@@ -1077,7 +1081,7 @@ template <class TermVec, bool is_sum = true>
 [[nodiscard]] auto parse_constraint(Clingo::Library const &lib, AbstractConstraintBuilder &builder,
                                     Clingo::TheoryAtom const &atom, bool strict) -> bool {
     auto guard = atom.guard();
-    check_syntax(guard.has_value());
+    check_syntax(guard.has_value(), "Invalid Syntax: relation expected");
 
     TermVec elements;
     val_t rhs{0};
@@ -1309,6 +1313,20 @@ void parse_show(Clingo::Library const &lib, AbstractConstraintBuilder &builder, 
     return builder.add_distinct(builder.solver_literal(atom.literal()), elements);
 }
 
+//! Get a string representation of an atom for error messages.
+//!
+//! This removes the tags added when rewriting the atom.
+auto to_string(Clingo::TheoryAtom const &atom) -> std::string {
+    auto str = atom.to_string();
+    if (str.starts_with("&__")) {
+        str.erase(1, 2);
+        if (auto pos = str.find('_'); pos != std::string::npos) {
+            str.erase(pos, 2);
+        }
+    }
+    return str;
+}
+
 [[nodiscard]] auto parse_disjoint(Clingo::Library const &lib, AbstractConstraintBuilder &builder,
                                   Clingo::TheoryAtom const &atom) -> bool {
     CoVarVec elements;
@@ -1327,6 +1345,42 @@ void parse_show(Clingo::Library const &lib, AbstractConstraintBuilder &builder, 
     }
 
     return builder.add_disjoint(builder.solver_literal(atom.literal()), elements);
+}
+
+//! Add the constraint or directive represented by the given atom.
+[[nodiscard]] auto parse_atom(Clingo::Library const &lib, AbstractConstraintBuilder &builder,
+                              Clingo::TheoryAtom const &atom) -> bool {
+    auto name = atom.name();
+    if (match(name, "__sum_h", 0) || match(name, "__sum_b", 0)) {
+        return parse_constraint<CoVarVec>(lib, builder, atom, match(name, "__sum_b", 0));
+    }
+    if (match(name, "__diff_h", 0) || match(name, "__diff_b", 0)) {
+        return parse_constraint<CoVarVec, false>(lib, builder, atom, match(name, "__diff_b", 0));
+    }
+    if (match(name, "__nsum_h", 0) || match(name, "__nsum_b", 0)) {
+        return parse_constraint<NonlinearTermVec>(lib, builder, atom, match(name, "__nsum_b", 0));
+    }
+    if (match(name, "distinct", 0)) {
+        return parse_distinct(lib, builder, atom);
+    }
+    if (match(name, "disjoint", 0)) {
+        return parse_disjoint(lib, builder, atom);
+    }
+    if (match(name, "dom", 0)) {
+        return parse_dom(lib, builder, atom);
+    }
+    if (match(name, "minimize", 0)) {
+        return parse_objective(lib, builder, atom, 1);
+    }
+    if (match(name, "maximize", 0)) {
+        return parse_objective(lib, builder, atom, -1);
+    }
+    if (match(name, "heuristic", 0)) {
+        parse_heuristic(lib, builder, atom);
+    } else if (match(name, "show", 0)) {
+        parse_show(lib, builder, atom);
+    }
+    return true;
 }
 
 } // namespace
@@ -1382,61 +1436,27 @@ void transform(Clingo::Library const &lib, Clingo::AST::Node const &ast, Rewrite
         state.params.assign(params.begin(), params.end());
     }
     std::optional<Clingo::AST::Node> res;
-    if (shift) {
-        res = shift_rule(lib, ast);
-    }
-    if (auto x = rewrite_theory(lib, res ? *res : ast, state)) {
-        res = std::move(x);
+    try {
+        if (shift) {
+            res = shift_rule(lib, ast);
+        }
+        if (auto x = rewrite_theory(lib, res ? *res : ast, state)) {
+            res = std::move(x);
+        }
+    } catch (std::runtime_error const &e) {
+        throw std::runtime_error(ast.location(Clingo::AST::Attribute::location).to_string() + ": " + e.what());
     }
     cb(res ? *std::move(res) : ast);
 }
 
 auto parse(Clingo::Library const &lib, AbstractConstraintBuilder &builder, Clingo::TheoryBase theory_atoms) -> bool {
-    for (auto const &atom : theory_atoms) {
-        bool is_sum_b = match(atom.name(), "__sum_b", 0);
-        bool is_sum_h = match(atom.name(), "__sum_h", 0);
-        bool is_diff_b = match(atom.name(), "__diff_b", 0);
-        bool is_diff_h = match(atom.name(), "__diff_h", 0);
-        bool is_nsum_h = match(atom.name(), "__nsum_h", 0);
-        bool is_nsum_b = match(atom.name(), "__nsum_b", 0);
-        if ((is_sum_b || is_sum_h) && (!parse_constraint<CoVarVec>(lib, builder, atom, is_sum_b))) {
-            return false;
+    return std::ranges::all_of(theory_atoms, [&](auto const &atom) -> bool {
+        try {
+            return parse_atom(lib, builder, atom);
+        } catch (std::runtime_error const &e) {
+            throw std::runtime_error(std::string{e.what()} + "\n  in " + to_string(atom));
         }
-
-        if (is_diff_b || is_diff_h) {
-            if (!parse_constraint<CoVarVec, false>(lib, builder, atom, is_diff_b)) {
-                return false;
-            }
-        } else if (is_nsum_b || is_nsum_h) {
-            // could be done more cleverly by merging into sum constraint
-            if (!parse_constraint<NonlinearTermVec>(lib, builder, atom, is_nsum_b)) {
-                return false;
-            }
-        } else if (match(atom.name(), "distinct", 0)) {
-            if (!parse_distinct(lib, builder, atom)) {
-                return false;
-            }
-        } else if (match(atom.name(), "disjoint", 0)) {
-            if (!parse_disjoint(lib, builder, atom)) {
-                return false;
-            }
-        } else if (match(atom.name(), "heuristic", 0)) {
-            parse_heuristic(lib, builder, atom);
-        } else if (match(atom.name(), "show", 0)) {
-            parse_show(lib, builder, atom);
-        } else if (match(atom.name(), "dom", 0)) {
-            if (!parse_dom(lib, builder, atom)) {
-                return false;
-            }
-        } else if (match(atom.name(), "minimize", 0)) {
-            if (!parse_objective(lib, builder, atom, 1)) {
-                return false;
-            }
-        } else if (match(atom.name(), "maximize", 0) && (!parse_objective(lib, builder, atom, -1))) {
-            return false;
-        }
-    }
-    return true;
+    });
 }
 
 [[nodiscard]] auto match(Clingo::TheoryTerm const &term, std::string_view name, size_t arity) -> bool {
