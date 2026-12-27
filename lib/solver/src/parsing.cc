@@ -316,8 +316,6 @@ void parse_constraint_elem(Clingo::Library const &lib, AbstractConstraintBuilder
         for (auto it = res.begin() + pos, ie = res.end(); it != ie; ++it) {
             it->first = safe_inv(it->first);
         }
-    } else if (match(term, "+", 1)) {
-        parse_constraint_elem<TermVec>(lib, builder, term.arguments().front(), res);
     } else if (match(term, "*", 2)) {
         auto args = term.arguments();
         TermVec lhs, rhs; // NOLINT
