@@ -105,8 +105,32 @@ SATISFIABLE
 ```
 
 An interval may start right where another one ends. Lengths have to be integers
-that are known after grounding; variables are not supported. Similarly, the
-start has to be a variable.
+that are known after grounding; variables are not supported.
+
+The start of an interval can also have form `x+c` or `c` for an integer `c`. The
+latter stands for an interval that cannot be moved, for example, a break during
+which a machine is not available:
+
+```clingo title="break.lp"
+task(a,2). task(b,3).
+&dom { 0..5 } = T :- task(T,_).
+&disjoint { T@D : task(T,D); 3@2 }.
+#show.
+```
+
+```console
+$ clingcon break.lp 0
+Answer: 1
+Assignment:
+a=0 b=5
+Answer: 2
+Assignment:
+a=1 b=5
+Answer: 3
+Assignment:
+a=5 b=0
+SATISFIABLE
+```
 
 ### When to Use It
 

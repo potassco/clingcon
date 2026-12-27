@@ -317,13 +317,12 @@ class DistinctConstraint final : public AbstractConstraint {
 };
 
 //! Class to capture disjoint constraints.
-//!
-//! The elements are pairs of lengths of intervals and variables.
-class DisjointConstraint final : public CoVarConstraint<DisjointConstraint> {
+class DisjointConstraint final : public AbstractConstraint {
   public:
     //! Create a new disjoint constraint.
-    [[nodiscard]] static auto create(lit_t lit, CoVarVec const &elems) -> std::unique_ptr<DisjointConstraint, Destroy> {
-        return create_(elems, false, lit);
+    [[nodiscard]] static auto create(lit_t lit, DisjointElementVec elements)
+        -> std::unique_ptr<DisjointConstraint, Destroy> {
+        return std::unique_ptr<DisjointConstraint, Destroy>{new DisjointConstraint(lit, std::move(elements))};
     }
 
     //! Create thread specific state for the constraint.
@@ -332,13 +331,22 @@ class DisjointConstraint final : public CoVarConstraint<DisjointConstraint> {
     //! Get the literal associated with the constraint.
     [[nodiscard]] auto literal() const -> lit_t override { return lit_; }
 
-  private:
-    friend class CoVarConstraint<DisjointConstraint>;
+    //! Get the number of elements in the constraint.
+    [[nodiscard]] auto size() const -> size_t { return elements_.size(); }
 
-    explicit DisjointConstraint(lit_t lit) : lit_{lit} {}
+    //! Get an iterator to the first element of the constraint.
+    [[nodiscard]] auto begin() const -> DisjointElementVec::const_iterator { return elements_.begin(); }
+
+    //! Get an iterator after the last element of the constraint.
+    [[nodiscard]] auto end() const -> DisjointElementVec::const_iterator { return elements_.end(); }
+
+  private:
+    explicit DisjointConstraint(lit_t lit, DisjointElementVec elements) : lit_{lit}, elements_{std::move(elements)} {}
 
     //! Solver literal associated with the constraint.
     lit_t lit_;
+    //! The elements of the constraint.
+    DisjointElementVec elements_;
 };
 
 } // namespace Clingcon

@@ -138,7 +138,7 @@ class AbstractConstraintBuilder {
     [[nodiscard]] virtual auto add_distinct(lit_t lit, std::vector<std::pair<CoVarVec, val_t>> const &elems)
         -> bool = 0;
     //! Add a disjoint constraint.
-    [[nodiscard]] virtual auto add_disjoint(lit_t lit, CoVarVec const &elems) -> bool = 0;
+    [[nodiscard]] virtual auto add_disjoint(lit_t lit, DisjointElementVec const &elems) -> bool = 0;
     //! Add a domain for the given variable.
     [[nodiscard]] virtual auto add_dom(lit_t lit, var_t var, IntervalSet<val_t> const &elems) -> bool = 0;
     //! Get an auxiliary variable for the given (variable, literal) pair.

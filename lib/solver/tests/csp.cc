@@ -177,6 +177,25 @@ TEST_CASE_METHOD(Fixture, "disjoint", "[solving]") {
                   "&disjoint { s(N)@1 : p(N) }. ") ==
             S({"q(1)=2 q(2)=4 q(3)=6 q(4)=1 q(5)=3 q(6)=5", "q(1)=3 q(2)=6 q(3)=2 q(4)=5 q(5)=1 q(6)=4",
                "q(1)=4 q(2)=1 q(3)=5 q(4)=2 q(5)=6 q(6)=3", "q(1)=5 q(2)=3 q(3)=1 q(4)=6 q(5)=4 q(6)=2"}));
+    // offsets and fixed starts
+    REQUIRE(solve("&dom{0..5}=x. &disjoint{x@2; 2@2}.") == S({"x=0", "x=4", "x=5"}));
+    REQUIRE(solve("&dom{0..5}=x. &disjoint{x@2; 2@1; 5@3}.") == S({"x=0", "x=3"}));
+    REQUIRE(solve("&dom{0..5}=x. &disjoint{x-3@2; -1@1; 2@3}.") == S({"x=0", "x=3"}));
+    REQUIRE(solve("&dom{0..2}=x. &dom{0..2}=y. &disjoint{x+1@1; y@1}.") ==
+            S({"x=0 y=0", "x=0 y=2", "x=1 y=0", "x=1 y=1", "x=2 y=0", "x=2 y=1", "x=2 y=2"}));
+    REQUIRE(solve("&dom{0..2}=x. &dom{0..2}=y. &disjoint{x+1@1; y@1; 2@2}.") == S({"x=0 y=0"}));
+    REQUIRE(solve("&dom{0..3}=x. {a}. &disjoint{x@1; x+1@1; x+2@1; 3@1} :- a.") ==
+            S({"a x=0", "x=0", "x=1", "x=2", "x=3"}));
+    // only fixed starts
+    REQUIRE(solve("{a}. &disjoint{0@2; 2@1; 4@1} :- a.") == S({"", "a"}));
+    REQUIRE(solve("{a}. &disjoint{0@2; 2@1; 1@1} :- a.") == S({""}));
+    REQUIRE(solve("{a}. &disjoint{0@2; 2@1} :- a.") == S({"", "a"}));
+    REQUIRE(solve("{a}. &disjoint{0@2; 1@1} :- a.") == S({""}));
+    REQUIRE(solve("&disjoint{0@2; 2@1; 1@1}.") == S({}));
+    // large values
+    REQUIRE(solve("&dom{1000000000..1000000001}=x. "
+                  "&disjoint{x+1000000000@1000000000; 2000000000/2@1000000000; 0@1000000000}.") ==
+            S({"x=1000000000", "x=1000000001"}));
 }
 
 TEST_CASE_METHOD(Fixture, "distinct", "[solving]") {

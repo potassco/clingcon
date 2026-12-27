@@ -175,7 +175,7 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
     //! Add a disjoint constraint.
     //!
     //! Binary disjoint constraints will be represented with sum constraints.
-    [[nodiscard]] auto add_disjoint(lit_t lit, CoVarVec const &elems) -> bool override {
+    [[nodiscard]] auto add_disjoint(lit_t lit, DisjointElementVec const &elems) -> bool override {
         if (cc_.assignment().is_false(lit)) {
             return true;
         }
@@ -191,12 +191,19 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
 
         // Note: Either the first interval ends before the second one starts or
         // the other way round. Both cannot happen because lengths are positive.
-        auto [len_a, var_a] = elems.front();
-        auto [len_b, var_b] = elems.back();
-        assert(len_a > 0 && len_b > 0);
-        auto celems = CoVarVec{{1, var_a}, {-1, var_b}};
+        auto const &a = elems.front();
+        auto const &b = elems.back();
+        assert(a.weight > 0 && b.weight > 0);
+        auto celems = CoVarVec{};
+        if (a.var != INVALID_VAR) {
+            celems.emplace_back(1, a.var);
+        }
+        if (b.var != INVALID_VAR) {
+            celems.emplace_back(-1, b.var);
+        }
         static_cast<void>(simplify(celems, true));
-        return add_either_(lit, celems, -len_a, -len_b);
+        auto diff = sum_t{b.offset} - a.offset;
+        return add_either_(lit, celems, check_valid_value(diff - a.weight), check_valid_value(-diff - b.weight));
     }
 
     [[nodiscard]] auto add_dom(lit_t lit, var_t var, IntervalSet<val_t> const &elems) -> bool override {

@@ -180,8 +180,11 @@ TEST_CASE("check solution", "[solver]") {
     REQUIRE(check(*DistinctConstraint::create(TRUE_LIT, {{{{1, x}}, 3}, {{{-1, y}}, 1}, {{}, 6}}, true)));
     REQUIRE(!check(*DistinctConstraint::create(TRUE_LIT, {{{{1, x}}, 3}, {{{1, z}}, 0}}, true)));
     // the variables are the start of intervals with the given lengths
-    REQUIRE(check(*DisjointConstraint::create(TRUE_LIT, {{3, x}, {5, y}, {1, z}})));
-    REQUIRE(!check(*DisjointConstraint::create(TRUE_LIT, {{4, x}, {5, y}, {1, z}})));
+    REQUIRE(check(*DisjointConstraint::create(TRUE_LIT, {{3, x, 0}, {5, y, 0}, {1, z, 0}})));
+    REQUIRE(!check(*DisjointConstraint::create(TRUE_LIT, {{4, x, 0}, {5, y, 0}, {1, z, 0}})));
+    // [2,5), [5,7), [7,8) and the last overlapping with [6,7)
+    REQUIRE(check(*DisjointConstraint::create(TRUE_LIT, {{3, x, 0}, {2, INVALID_VAR, 5}, {1, z, 2}})));
+    REQUIRE(!check(*DisjointConstraint::create(TRUE_LIT, {{3, x, 0}, {2, INVALID_VAR, 5}, {1, z, 1}})));
     // objectives do not restrict solutions
     REQUIRE(check(*MinimizeConstraint::create({{0, 0, {{1, x}}}}, true)));
 }

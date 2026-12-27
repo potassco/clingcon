@@ -171,7 +171,7 @@ class TestBuilder : public Clingcon::AbstractConstraintBuilder {
         return true;
     }
 
-    auto add_disjoint(lit_t lit, CoVarVec const &elems) -> bool override {
+    auto add_disjoint(lit_t lit, DisjointElementVec const &elems) -> bool override {
         oss_ << lit << " -> ";
         bool sep{false};
         if (elems.size() > 1) {
@@ -180,7 +180,15 @@ class TestBuilder : public Clingcon::AbstractConstraintBuilder {
                     oss_ << " != ";
                 }
                 sep = true;
-                oss_ << vars_[elem.second] << "@" << elem.first;
+                if (elem.var == INVALID_VAR) {
+                    oss_ << elem.offset;
+                } else {
+                    oss_ << vars_[elem.var];
+                    if (elem.offset != 0) {
+                        oss_ << (elem.offset > 0 ? "+" : "") << elem.offset;
+                    }
+                }
+                oss_ << "@" << elem.weight;
             }
         } else {
             oss_ << "true";
@@ -468,6 +476,11 @@ TEST_CASE_METHOD(Fixture, "parsing errors") {
     REQUIRE(error("&heuristic { x, 1/0 }.") == "division by zero\n  in &heuristic { x,(1/0) }");
     REQUIRE(error("&sum { } <= 1/0.") == "division by zero\n  in &sum { } <= (1/0)");
     REQUIRE(error("a :- &nsum { x } <= 1/0.") == "division by zero\n  in &nsum { x } <= (1/0)");
+    for (auto const *str : {"2*x", "-x", "x+y"}) {
+        CAPTURE(str);
+        REQUIRE(error(("&disjoint { " + std::string{str} + "@1 }.").c_str())
+                    .starts_with("Invalid Syntax: start of an interval must have form x, x+c, or c\n"));
+    }
     REQUIRE(error(":- &sum { x }.") == "Invalid Syntax: relation expected\n  in &sum { x }");
     REQUIRE(error("&dom { y } = x_h.") == "Invalid Syntax: invalid dom statement\n  in &dom { y } = x_h");
     REQUIRE(error("a. &sum { x,1 } <= 2.")
@@ -487,6 +500,7 @@ TEST_CASE_METHOD(Fixture, "parsing distinct") {
 
 TEST_CASE_METHOD(Fixture, "parsing disjoint") {
     REQUIRE(parse("&disjoint { x@10; y@1+11; z@ -10 }.") == "2 -> x@10 != y@12.");
+    REQUIRE(parse("&disjoint { x+3@1; 2-3+y@2; 2*3@3; x+y-x@4 }.") == "2 -> x+3@1 != y-1@2 != 6@3 != y@4.");
 }
 
 TEST_CASE_METHOD(Fixture, "parsing show") {

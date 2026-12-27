@@ -844,18 +844,25 @@ auto to_string(Clingo::TheoryAtom const &atom) -> std::string {
 
 [[nodiscard]] auto parse_disjoint(Clingo::Library const &lib, AbstractConstraintBuilder &builder,
                                   Clingo::TheoryAtom const &atom) -> bool {
-    CoVarVec elements;
+    DisjointElementVec elements;
+    CoVarVec start;
 
     for (auto elem : atom.elements()) {
         auto tuple = elem.tuple();
         check_syntax(!tuple.empty() && elem.condition().empty(), "Invalid Syntax: invalid disjoint statement");
         check_syntax(match(tuple.front(), "@", 2), "Invalid Syntax: invalid disjoint statement");
         auto args = tuple.front().arguments();
-        auto var = evaluate_name(lib, args.front());
         auto val = evaluate(lib, args.back());
         check_syntax(val.type() == Clingo::SymbolType::number, "Invalid Syntax: invalid disjoint statement");
         if (val.number() > 0) {
-            elements.emplace_back(check_valid_value(val.number()), builder.add_variable(var));
+            start.clear();
+            parse_constraint_elem<CoVarVec>(lib, builder, args.front(), start);
+            auto offset = check_valid_value(safe_inv(simplify(start, true)));
+            check_syntax(start.empty() || (start.size() == 1 && start.front().first == 1),
+                         "Invalid Syntax: start of an interval must have form x, x+c, or c");
+            elements.push_back({.weight = check_valid_value(val.number()),
+                                .var = start.empty() ? INVALID_VAR : start.front().second,
+                                .offset = offset});
         }
     }
 

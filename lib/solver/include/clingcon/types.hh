@@ -73,6 +73,17 @@ inline auto is_valid_var(var_t var) -> bool {
     return var < INVALID_VAR;
 }
 
+//! An interval of a disjoint constraint.
+//!
+//! The interval starts at the sum of the variable and the offset. It starts at
+//! the offset if the variable is invalid.
+struct DisjointElement {
+    val_t weight; //!< the length of the interval
+    var_t var;    //!< the variable or INVALID_VAR
+    val_t offset; //!< the offset added to the variable
+};
+using DisjointElementVec = std::vector<DisjointElement>;
+
 template <class I> inline auto check_valid_value(I val) -> val_t {
     if (val < MIN_VAL) {
         throw std::underflow_error("value out of range");

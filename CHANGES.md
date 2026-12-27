@@ -47,6 +47,7 @@
 - warn if `--opt-mode` is ignored because an objective is not translated
 - warn about `--enum-mode=record`, which can miss solutions and optima
 - reject negative numbers for options that require non-negative ones
+- add support for offsets and fixed starts in `&disjoint` constraints, as in `&disjoint { x+1@2; 5@3 }` (#39)
 - improve translation of `&disjoint` constraints with two elements
 - fix number of constraints in statistics when solving multiple times with an objective
 - fix quadratic setup time for programs with many constraints that are facts
