@@ -177,10 +177,13 @@ auto tag_terms(Clingo::Library const &lib, Clingo::AST::Node const &ast, std::st
 
 using VarSet = std::set<std::string_view>;
 
+//! Collect the names of all variables except for anonymous ones.
 void collect_variables(VarSet &vars, Clingo::AST::Node const &ast) {
     using namespace Clingo::AST;
     if (ast.type() == NodeType::term_variable || ast.type() == NodeType::theory_term_variable) {
-        vars.emplace(ast.string(Attribute::name));
+        if (ast.number(Attribute::anonymous) == 0) {
+            vars.emplace(ast.string(Attribute::name));
+        }
     } else {
         ast.accept([&vars](Node const &child) -> void { collect_variables(vars, child); });
     }
