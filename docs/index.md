@@ -23,6 +23,10 @@ task(a,3). task(b,2). task(c,4).
 
 <div class="grid cards" markdown>
 
+-   :material-play-circle: **[Demo](demo.md)**
+
+    Try *clingcon* in your browser without installing anything.
+
 -   :material-wrench: **[Installation](use/installation.md)**
 
     Install *clingcon* and its Python package.

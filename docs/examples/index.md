@@ -16,4 +16,5 @@ of the repository contains the following problems:
 | [Flow Shop](flow-shop.md)             | Schedule tasks on machines                  | `&diff`, `&sum`, `&disjoint`         |
 | [Capacity](priorities.md)             | Buy machines to serve users                 | priorities                           |
 
-The calls on the example pages are run from the root of the repository.
+The calls on the example pages are run from the root of the repository. All of
+the problems can also be solved in the [demo](../demo.md).

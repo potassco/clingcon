@@ -4,6 +4,8 @@ icon: material/bag-personal
 
 # Knapsack
 
+[:material-play-circle: Run in the demo](../demo.md?example=knapsack)
+
 Select items such that their total value is as large as possible and their total
 weight does not exceed the capacity.
 

@@ -4,6 +4,8 @@ icon: material/server
 
 # Capacity
 
+[:material-play-circle: Run in the demo](../demo.md?example=capacity)
+
 Buy enough machines to serve a number of users. The price is most important. Among
 the cheapest solutions, one with as few machines as possible should be selected.
 

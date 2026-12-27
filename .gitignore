@@ -19,3 +19,4 @@ _skbuild/
 *.swp
 *.egg-info/
 /site/
+/docs/assets/demo/build/

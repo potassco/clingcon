@@ -4,6 +4,8 @@ icon: material/cash
 
 # Send More Money
 
+[:material-play-circle: Run in the demo](../demo.md?example=send-more-money)
+
 This is a classic puzzle: assign different digits to the letters such that the
 following sum is correct. The leading digit of a number must not be zero.
 

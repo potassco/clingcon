@@ -1,0 +1,68 @@
+name: Build the web version
+description: >
+  Compile clingcon to WebAssembly in folder build-web. The repository has to be
+  checked out with submodules first.
+
+inputs:
+  tests:
+    description: whether to build the tests (On or Off)
+    default: "Off"
+  emsdk-version:
+    description: the version of emscripten
+    default: 7.0.1
+
+runs:
+  using: composite
+  steps:
+    - name: Checkout clingo
+      id: clingo
+      uses: actions/checkout@v6
+      with:
+        repository: potassco/clingo
+        ref: wip-20
+        path: clingo
+        submodules: recursive
+
+    - name: Install dependencies
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ninja-build re2c
+        git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+        "$RUNNER_TEMP/emsdk/emsdk" install "${{ inputs.emsdk-version }}"
+        "$RUNNER_TEMP/emsdk/emsdk" activate "${{ inputs.emsdk-version }}"
+
+    # NOTE: the version of emscripten is part of the key because its libraries
+    # are not compatible with each other
+    - name: Cache clingo
+      id: cache
+      uses: actions/cache@v6
+      with:
+        path: install-web
+        key: clingo-web-${{ inputs.emsdk-version }}-${{ steps.clingo.outputs.commit }}-${{ hashFiles('.github/actions/build-web/action.yml') }}
+
+    - name: Build clingo
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+        emcmake cmake -S clingo -B build-clingo-web -G Ninja \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_INSTALL_PREFIX="$PWD/install-web" \
+          -DCLINGO_BUILD_WEB=On \
+          -DCLINGO_BUILD_APP=Off \
+          -DCLINGO_BUILD_EXAMPLES=Off \
+          -DCLASP_BUILD_APP=Off
+        cmake --build build-clingo-web
+        cmake --install build-clingo-web
+
+    - name: Build clingcon
+      shell: bash
+      run: |
+        source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+        emcmake cmake -S . -B build-web -G Ninja \
+          -DCMAKE_BUILD_TYPE=Release \
+          -Dclingo_DIR="$PWD/install-web/lib/cmake/clingo" \
+          -DCLINGCON_BUILD_WEB=On \
+          -DCLINGCON_BUILD_TESTS="${{ inputs.tests }}"
+        cmake --build build-web

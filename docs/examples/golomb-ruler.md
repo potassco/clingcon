@@ -4,6 +4,8 @@ icon: material/ruler
 
 # Golomb Ruler
 
+[:material-play-circle: Run in the demo](../demo.md?example=golomb-ruler)
+
 A Golomb ruler has marks at integer positions such that the distances between any
 two marks are different. The encoding searches for a ruler with `o` marks and at
 most `l` positions:

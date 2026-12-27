@@ -4,6 +4,8 @@ icon: material/chess-queen
 
 # N-Queens
 
+[:material-play-circle: Run in the demo](../demo.md?example=n-queens)
+
 Place `n` queens on a board with `n` rows and columns such that they do not
 attack each other.
 

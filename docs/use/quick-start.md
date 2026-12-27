@@ -7,7 +7,7 @@ icon: material/rocket-launch
 A *clingcon* program is an answer set program with additional constraints
 over integer variables. A solution consists of a stable model and an
 assignment of integers to the variables that satisfies all constraints that
-apply.
+apply. To follow along without installing anything, use the [demo](../demo.md).
 
 ## A First Example
 

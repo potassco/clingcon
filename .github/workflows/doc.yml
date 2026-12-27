@@ -22,6 +22,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - name: Build the web version for the demo
+        uses: ./.github/actions/build-web
+      - name: Add the web version to the documentation
+        run: |
+          mkdir -p docs/assets/demo/build
+          cp build-web/bin/web/clingcon.js build-web/bin/web/clingcon.wasm docs/assets/demo/build
       - name: Set up Python 3.12
         uses: actions/setup-python@v6
         with:

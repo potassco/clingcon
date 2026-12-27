@@ -110,6 +110,14 @@ pip install -r docs/requirements.txt
 zensical serve
 ```
 
+The [demo](../demo.md) needs the [web version](#webassembly) of *clingcon*, which
+is not part of the repository. To use it locally, copy the compiled files:
+
+```console
+mkdir -p docs/assets/demo/build
+cp build/web/bin/web/clingcon.{js,wasm} docs/assets/demo/build
+```
+
 [CMake]: https://cmake.org
 [compdb]: https://github.com/Sarcasm/compdb
 [Emscripten]: https://emscripten.org

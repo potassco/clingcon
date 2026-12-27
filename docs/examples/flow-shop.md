@@ -4,6 +4,8 @@ icon: material/factory
 
 # Flow Shop
 
+[:material-play-circle: Run in the demo](../demo.md?example=flow-shop)
+
 Each task has to be processed on all machines in the given order, and a machine
 can only process one task at a time. The folder contains several encodings.
 
