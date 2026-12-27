@@ -225,6 +225,10 @@ class Propagator final : public Clingo::Heuristic {
     //! Propagate constraints refining bounds.
     auto simplify_(AbstractClauseCreator &cc) -> bool;
 
+    //! Count the variables in the program that have neither a lower nor an upper
+    //! bound.
+    [[nodiscard]] auto count_unbounded_() const -> uint64_t;
+
     //! Translates constraints and take care of handling the minimize
     //! constraint.
     auto translate_(InitClauseCreator &cc, UniqueMinimizeConstraint minimize) -> bool;

@@ -55,12 +55,17 @@ With option `--stats`, a section `Clingcon` is added to the statistics:
 | :----------------------------- | :----------------------------------------------------- |
 | `Init time`                    | time to simplify and translate constraints             |
 | `Problem`                      | number of constraints, variables, clauses, and order literals |
+| `Unbounded`                    | number of variables without bounds after simplification |
 | `Translate`                    | effect of the translation                              |
 | `Time in seconds` (per thread) | time spent on propagation, checks, and backtracking    |
 | `Refined reason`               | number of clauses shortened by refining reasons        |
 | `Introduced reason`            | number of reasons for which order literals were introduced |
 | `Literals introduced`          | number of order literals introduced during the search  |
 | `Cycles`                       | number of cycles detected by `--detect-cycles`         |
+
+If `Unbounded` is not zero, there are variables that can still take any value
+before the search starts. This can be intended but might also hint at a missing
+domain or a misspelled variable.
 
 If `Literals introduced` is very large, domains might be too large or too
 loose.

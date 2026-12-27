@@ -539,6 +539,49 @@ TEST_CASE_METHOD(Fixture, "statistics", "[solving]") {
     REQUIRE(count("unsat") == std::pair{0.0, 1.0});
 }
 
+TEST_CASE_METHOD(Fixture, "unbounded variables", "[solving]") {
+    // Get the number for each step together with the accumulated one.
+    auto unbounded = [&](std::string const &str, std::vector<char const *> const &parts = {"base"}) {
+        auto ctl = Clingo::Control{lib, {"1"}};
+        auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
+        ctl.parse_string(THEORY);
+        auto prg = Clingo::AST::Program{lib};
+        auto state = RewriteState{};
+        Clingo::AST::parse(lib, str, [&](auto const &stm) -> auto {
+            transform(lib, stm, state, [&](Clingo::AST::Node const &stm) -> auto { prg.add(stm); }, true);
+        });
+        ctl.join(prg);
+        std::vector<std::pair<double, double>> res;
+        for (auto const *part : parts) {
+            ctl.ground({{part, {}}});
+            auto hnd = SolveEventHandler{prp};
+            REQUIRE(ctl.solve({}, std::ref(hnd)).satisfiable());
+            auto get = [&](char const *key) -> double {
+                return ctl.stats()[key]["Clingcon"]["Problem"]["Unbounded"].value();
+            };
+            res.emplace_back(get("user_step"), get("user_accu"));
+        }
+        return res;
+    };
+    using Counts = std::vector<std::pair<double, double>>;
+    // constraints in heads and bodies are treated alike
+    REQUIRE(unbounded("a :- &sum{ x } > 3.") == Counts{{1, 1}});
+    REQUIRE(unbounded("{ a }. &sum{ x } > 3 :- a.") == Counts{{1, 1}});
+    REQUIRE(unbounded("&diff{ x - y } <= 5.") == Counts{{2, 2}});
+    // one bound is enough
+    REQUIRE(unbounded("&sum{ x } > 3.") == Counts{{0, 0}});
+    REQUIRE(unbounded(":- &sum{ x } > 3.") == Counts{{0, 0}});
+    REQUIRE(unbounded("&dom{ 0..5 } = x. &sum{ x; 3 } <= y.") == Counts{{0, 0}});
+    // auxiliary variables are not counted
+    REQUIRE(unbounded("{ a }. &dom{ 0..5 } = x. &sum{ x; y : a } <= 3.") == Counts{{1, 1}});
+    // the number is not summed up over steps
+    REQUIRE(unbounded("a :- &sum{ x } > 3. "
+                      "#program more. b :- &sum{ y } > 3. "
+                      "#program none. "
+                      "#program dom. &dom{ 0..5 } = x.",
+                      {"base", "more", "none", "dom"}) == Counts{{1, 1}, {2, 2}, {2, 2}, {1, 1}});
+}
+
 TEST_CASE_METHOD(Fixture, "short reasons", "[solving]") {
     // Note: The bound of y implies that z is zero. The one of x, which is set
     // first, is not needed because there is enough slack.

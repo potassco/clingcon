@@ -482,6 +482,7 @@ void Propagator::add_statistics_(Clingo::Stats root, Statistics &stats) {
     auto problem = clingcon.insert("Problem", StatsType::map).map();
     problem.insert("Constraints", StatsType::value) = static_cast<double>(stats.num_constraints);
     problem.insert("Variables", StatsType::value) = static_cast<double>(stats.num_variables);
+    problem.insert("Unbounded", StatsType::value) = static_cast<double>(stats.num_unbounded);
     problem.insert("Clauses", StatsType::value) = static_cast<double>(stats.num_clauses);
     problem.insert("Literals", StatsType::value) = static_cast<double>(stats.num_literals);
 
@@ -729,6 +730,8 @@ void Propagator::do_init(Clingo::Assignment assignment, Clingo::PropagateInit in
         return;
     }
 
+    stats_step_.num_unbounded = count_unbounded_();
+
     // Note: A minimize constraint from a previous step has already been counted.
     minimize = builder.prepare_minimize();
     if (minimize != nullptr && !had_minimize) {
@@ -827,6 +830,14 @@ auto Propagator::simplify_(AbstractClauseCreator &cc) -> bool {
         }
     }
     return false;
+}
+
+auto Propagator::count_unbounded_() const -> uint64_t {
+    auto const &master = solver_(0);
+    return static_cast<uint64_t>(std::ranges::count_if(var_map_, [&](auto const &entry) -> bool {
+        auto const &vs = master.var_state(entry.first);
+        return vs.lower_bound() == config_.min_int() && vs.upper_bound() == config_.max_int();
+    }));
 }
 
 auto Propagator::translate_(InitClauseCreator &cc, UniqueMinimizeConstraint minimize) -> bool {

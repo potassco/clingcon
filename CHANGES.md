@@ -31,6 +31,7 @@
 - propagate short sum constraints first and let further constraints use tightened bounds right away
 - add support for compiling to WebAssembly to run clingcon in the browser (`CLINGCON_BUILD_WEB`)
 - drop unnecessary literals from reasons of sum constraints, which can speed up knapsack-like problems (`--refine-reasons`)
+- report the number of variables without bounds in the statistics (`Unbounded`)
 - detect cycles of sum constraints that tighten each other's bounds in small steps (`--detect-cycles`, reported as `Cycles` in the statistics)
 - prefer values with small costs for variables in objectives and optionally also follow constraints (`--sign-opt`)
 - select `--enum-mode=user` in the `clingcon` application when optimizing, which often speeds up the search for objectives that are not translated

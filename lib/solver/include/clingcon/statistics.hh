@@ -117,6 +117,7 @@ struct Statistics {
         time_translate = 0;
         time_simplify = 0;
         num_variables = 0;
+        num_unbounded = 0;
         num_constraints = 0;
         num_clauses = 0;
         num_literals = 0;
@@ -139,6 +140,8 @@ struct Statistics {
         time_translate += stat.time_translate;
         time_simplify += stat.time_simplify;
         num_variables += stat.num_variables;
+        // Note: This is the current number and not the one added in a step.
+        num_unbounded = stat.num_unbounded;
         num_constraints += stat.num_constraints;
         num_clauses += stat.num_clauses;
         num_literals += stat.num_literals;
@@ -182,6 +185,7 @@ struct Statistics {
     double time_translate = 0;
     double time_simplify = 0;
     uint64_t num_variables = 0;
+    uint64_t num_unbounded = 0; //!< number of variables without bounds after simplification
     uint64_t num_constraints = 0;
     uint64_t num_clauses = 0;
     uint64_t num_literals = 0;
