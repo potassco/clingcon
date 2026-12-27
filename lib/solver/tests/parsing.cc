@@ -486,6 +486,8 @@ TEST_CASE_METHOD(Fixture, "parsing show") {
     REQUIRE(parse("&show { x/1; y }.") == "#show."
                                           "#show x/1."
                                           "#show y.");
+    REQUIRE_THROWS(parse("&show { x/ -1 }."));
+    REQUIRE_THROWS(parse("&show { -x/0 }."));
 }
 
 TEST_CASE_METHOD(Fixture, "parsing dom") {

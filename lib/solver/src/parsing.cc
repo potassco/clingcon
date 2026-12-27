@@ -732,11 +732,12 @@ void parse_show_elem(Clingo::Library const &lib, AbstractConstraintBuilder &buil
         auto args = term.arguments();
 
         auto a = evaluate(lib, args.front());
-        check_syntax(a.type() == Clingo::SymbolType::function && a.arguments().empty(),
+        check_syntax(a.type() == Clingo::SymbolType::function && a.arguments().empty() && a.is_positive(),
                      "Invalid Syntax: invalid show statement");
 
         auto b = evaluate(lib, args.back());
-        check_syntax(b.type() == Clingo::SymbolType::number, "Invalid Syntax: invalid show statement");
+        check_syntax(b.type() == Clingo::SymbolType::number && b.number() >= 0,
+                     "Invalid Syntax: invalid show statement");
 
         builder.show_signature(a.name(), b.number());
     } else {
