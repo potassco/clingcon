@@ -54,6 +54,7 @@
 - fix an assertion failure with `--order-heuristic=max-chain`
 - fix solving again after a search with multiple threads has been interrupted
 - fix the verification of solutions, which could fail for constant objectives with multiple threads
+- thanks to Giray Havur (havurgiray) for proposing cycle detection, priorities in objectives, `&heuristic` directives, and bisecting costs (#125, #126, #127, #128)
 
 ## clingcon 5.2.2
 
