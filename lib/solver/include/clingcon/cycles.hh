@@ -72,12 +72,18 @@ struct Cycle {
 class CycleDetector {
   public:
     //! Record that a constraint tightened the lower or upper bound of a
-    //! variable.
+    //! variable on the given decision level.
     //!
     //! Returns true if the bound has been tightened so often that it is time to
     //! look for a cycle. This happens whenever the number of times reaches the
     //! limit multiplied by a power of two.
-    [[nodiscard]] auto record(var_t var, bool upper, SumConstraint const &constraint, uint32_t limit) -> bool;
+    //!
+    //! Only the current decision level counts because constraints on a cycle
+    //! keep tightening bounds without further decisions. Adding up constraints
+    //! that tighten a bound once per decision introduces order literals that
+    //! can misguide the search.
+    [[nodiscard]] auto record(var_t var, bool upper, SumConstraint const &constraint, uint32_t level, uint32_t limit)
+        -> bool;
 
     //! Forget about a bound because it is restored when backtracking.
     void reset(var_t var, bool upper) {
@@ -111,7 +117,8 @@ class CycleDetector {
     //! Where a bound comes from.
     struct Origin {
         SumConstraint const *constraint{nullptr}; //!< the constraint that tightened the bound last
-        uint32_t count{0};                        //!< how often the bound has been tightened
+        uint32_t level{0};                        //!< the decision level the bound has been tightened on last
+        uint32_t count{0};                        //!< how often the bound has been tightened on this level
         uint32_t position{0};                     //!< position on the current path or zero
     };
 

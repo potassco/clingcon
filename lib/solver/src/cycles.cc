@@ -114,7 +114,8 @@ class LinearSum {
 
 } // namespace
 
-auto CycleDetector::record(var_t var, bool upper, SumConstraint const &constraint, uint32_t limit) -> bool {
+auto CycleDetector::record(var_t var, bool upper, SumConstraint const &constraint, uint32_t level, uint32_t limit)
+    -> bool {
     assert(limit > 0);
     auto &origins = origins_(upper);
     if (var >= origins.size()) {
@@ -122,6 +123,10 @@ auto CycleDetector::record(var_t var, bool upper, SumConstraint const &constrain
     }
     auto &origin = origins[var];
     origin.constraint = &constraint;
+    if (origin.level != level) {
+        origin.level = level;
+        origin.count = 0;
+    }
     ++origin.count;
     effort_ += constraint.size();
     return origin.count % limit == 0 && std::has_single_bit(origin.count / limit);

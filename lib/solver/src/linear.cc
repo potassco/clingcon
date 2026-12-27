@@ -188,7 +188,7 @@ template <typename T> class LinearConstraintState : public AbstractConstraintSta
     [[nodiscard]] auto check_cycle_(Solver &solver, AbstractClauseCreator &cc, var_t var, bool upper) -> bool {
         auto ass = cc.assignment();
         auto limit = solver.config().cycle_limit();
-        if (limit == 0 || !solver.cycle_detector().record(var, upper, constraint_, limit)) {
+        if (limit == 0 || !solver.cycle_detector().record(var, upper, constraint_, ass.decision_level(), limit)) {
             return true;
         }
         auto cycle = solver.cycle_detector().find(ass, var, upper);
