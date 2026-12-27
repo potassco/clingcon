@@ -987,7 +987,7 @@ struct clingcon_theory {
             auto it = map.lower_bound(static_cast<var_t>(*index));
             *has_value = it != map.end();
             if (*has_value) {
-                *index = *index + 1;
+                *index = static_cast<size_t>(it->first) + 1;
             }
         }
         CLINGO_CATCH;

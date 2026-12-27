@@ -529,4 +529,21 @@ TEST_CASE_METHOD(Fixture, "lookup symbols", "[clingo]") {
     REQUIRE(count == 1);
 }
 
+TEST_CASE_METHOD(Fixture, "assignment with auxiliary variables", "[clingo]") {
+    // the first step introduces an auxiliary variable between a and b
+    theory.rewrite(lib, ctl, "{ a }.\n&dom { 0..1 } = a.\n&sum { a : a } <= 1.\n");
+    ctl.ground();
+    theory.prepare(ctl);
+    REQUIRE(solve(ctl).size() == 4);
+    theory.rewrite(lib, ctl, "#program step.\n&dom { 3..3 } = b.\n");
+    ctl.ground({{"step", {}}});
+    theory.prepare(ctl);
+    auto result = solve(ctl);
+    REQUIRE(result.size() == 4);
+    for (auto const &sol : result) {
+        REQUIRE(sol.first.size() == 2);
+        REQUIRE(sol.first.back() == std::pair{sym_b, 3.0});
+    }
+}
+
 } // namespace Clingcon
