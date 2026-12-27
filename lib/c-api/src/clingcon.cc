@@ -25,6 +25,7 @@
 #include "clingcon.h"
 #include "clingcon/parsing.hh"
 #include "clingcon/propagator.hh"
+#include "clingcon/rewriting.hh"
 
 #include "clingcon_git_hash.h"
 

@@ -27,6 +27,7 @@
 
 #include <clingcon/parsing.hh>
 #include <clingcon/propagator.hh>
+#include <clingcon/rewriting.hh>
 
 #include <clingo/ast.hh>
 #include <clingo/control.hh>

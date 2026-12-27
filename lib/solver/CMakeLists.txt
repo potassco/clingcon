@@ -13,6 +13,7 @@ set(header-group-clingcon
     "include/clingcon/parsing.hh"
     "include/clingcon/preferences.hh"
     "include/clingcon/propagator.hh"
+    "include/clingcon/rewriting.hh"
     "include/clingcon/solver.hh"
     "include/clingcon/statistics.hh"
     "include/clingcon/types.hh"
@@ -35,6 +36,7 @@ set(source-group
     "src/parsing.cc"
     "src/preferences.cc"
     "src/propagator.cc"
+    "src/rewriting.cc"
     "src/solver.cc")
 source_group("${ide_source_group}" FILES ${source-group})
 set(source
