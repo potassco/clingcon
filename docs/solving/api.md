@@ -84,6 +84,24 @@ ctl.config.clingcon.split_sums.value = "30"
 ctl.config.clingcon.sort_constraints.value = "no"
 ```
 
+## Optimization
+
+Objectives that are [not translated](../language/optimization.md) need to know
+about solutions. Hence, the `on_model` callback has to call
+`theory.on_model(model)`; otherwise, solutions are enumerated without improving
+the costs. Furthermore, the following setting is recommended to compute an
+optimal solution:
+
+```python
+ctl.config.solve.enum_mode.value = "user"
+```
+
+By default, *clingo* backtracks from each solution to enumerate all of them,
+which restricts the search for better ones. The setting avoids this and is
+especially useful with `--opt-scheme=levels` and `--opt-scheme=bisect`. Only use
+it if each solution is passed to the theory. The *clingcon* application selects
+it automatically.
+
 ## Multi-shot Solving
 
 The theory supports multi-shot solving. After grounding new program parts, call

@@ -53,6 +53,8 @@ With option `--stats`, a section `Clingcon` is added to the statistics:
 
 | Entry                          | Meaning                                                |
 | :----------------------------- | :----------------------------------------------------- |
+| `Costs`                        | costs of the best solution, one value per priority     |
+| `Targets`                      | targets reached, refuted, and given up per priority with `--opt-scheme=bisect` |
 | `Init time`                    | time to simplify and translate constraints             |
 | `Problem`                      | number of constraints, variables, clauses, and order literals |
 | `Unbounded`                    | number of variables without bounds after simplification |
