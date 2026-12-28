@@ -26,16 +26,9 @@ ctest --test-dir build --output-on-failure
 The tests comprise unit tests of the solver written with Catch2 as well as
 tests of the Python API and the application.
 
-The following CMake options are useful during development:
-
-`CLINGCON_CROSSCHECK`
-:   Enable additional, expensive consistency checks of the solver state.
-
-`CLINGCON_PROFILE`
-:   Link against gperftools for profiling, see [below](#profiling).
-
-Furthermore, option `--check-state` of *clingcon* checks invariants of the
-solver during the search.
+CMake option `CLINGCON_PROFILE` links against gperftools for profiling, see
+[below](#profiling). Furthermore, option `--check-state` of *clingcon* checks
+invariants of the solver during the search.
 
 ## WebAssembly
 

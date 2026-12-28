@@ -22,7 +22,6 @@ include(macros)
 # the minimum clingo version required
 set(CLINGCON_CLINGO_VERSION 6.0.0)
 
-option(CLINGCON_CROSSCHECK "enable additional state checking" OFF)
 cmake_dependent_option(CLINGCON_BUILD_WEB "compile to javascript with emscripten" OFF "NOT DEFINED SKBUILD" OFF)
 cmake_dependent_option(CLINGCON_BUILD_SHARED "build shared library" ON "NOT EMSCRIPTEN" OFF)
 cmake_dependent_option(CLINGCON_MANAGE_RPATH "manage rpath when installing" ON "NOT DEFINED SKBUILD" OFF)

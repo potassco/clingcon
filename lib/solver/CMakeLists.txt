@@ -83,7 +83,6 @@ if(CLINGCON_BUILD_TESTS)
     target_sources(clingcon-solver_t PRIVATE ${header} ${source})
     target_link_libraries(clingcon-solver_t PUBLIC clingo::clingo-cxx-api)
     target_include_directories(clingcon-solver_t PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-    target_compile_definitions(clingcon-solver_t PUBLIC CLINGCON_CROSSCHECK)
 
     add_executable(test_clingcon-solver)
     potassco_target_properties(TARGETS test_clingcon-solver FOLDER "test" SUBDIR "tests")
