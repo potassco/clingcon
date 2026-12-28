@@ -135,7 +135,6 @@ inline auto create_configs(val_t min_int = Clingcon::DEFAULT_MIN_INT, val_t max_
     separate.opt_scheme = OptScheme::Levels;
     auto bisect = make_config(0, 0, 0, 0, 0, min_int, max_int, true, false, false);
     bisect.opt_scheme = OptScheme::Bisect;
-    bisect.target_factor = 0.5;
     auto hall = make_config(0, 0, 0, 0, 0, min_int, max_int, true, false, false);
     hall.propagate_hall = true;
     return {

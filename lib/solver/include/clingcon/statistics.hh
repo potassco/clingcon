@@ -92,21 +92,18 @@ struct SolverStatistics {
 
 //! Statistics about the targets to bisect costs on a level.
 //!
-//! Targets that are refuted or given up are replaced by the next available one.
-//! There is no bisection anymore if there are none left.
+//! Targets that are refuted or given up are replaced by the next one.
 struct TargetStatistics {
     //! Accumulate statistics in `stats`.
     void accu(TargetStatistics const &stats) {
-        available += stats.available;
         reached += stats.reached;
         refuted += stats.refuted;
         given_up += stats.given_up;
     }
 
-    uint64_t available{0}; //!< number of targets that can be refuted or given up
-    uint64_t reached{0};   //!< number of times a target has been reached
-    uint64_t refuted{0};   //!< number of refuted targets
-    uint64_t given_up{0};  //!< number of targets given up
+    uint64_t reached{0};  //!< number of times a target has been reached
+    uint64_t refuted{0};  //!< number of refuted targets
+    uint64_t given_up{0}; //!< number of targets given up
 };
 
 //! Propagator specific statistics.

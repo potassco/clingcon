@@ -205,12 +205,11 @@ class MinimizeConstraint final : public AbstractConstraint {
     //!
     //! Levels have to be ordered by descending priority. If parameter sort is
     //! true, their pairs are sorted by descending absolute values of their
-    //! coefficients. Levels are optimized one after the other if there are
-    //! guards.
-    [[nodiscard]] static auto create(Levels levels, bool sort, LevelGuards guards = {})
+    //! coefficients. Parameter separate determines if levels can be optimized
+    //! one after the other.
+    [[nodiscard]] static auto create(Levels levels, bool sort, bool separate = false)
         -> std::unique_ptr<MinimizeConstraint, Destroy> {
-        return std::unique_ptr<MinimizeConstraint, Destroy>{
-            new MinimizeConstraint(std::move(levels), sort, std::move(guards))};
+        return std::unique_ptr<MinimizeConstraint, Destroy>{new MinimizeConstraint(std::move(levels), sort, separate)};
     }
 
     //! Create thread specific state for the constraint.
@@ -227,11 +226,11 @@ class MinimizeConstraint final : public AbstractConstraint {
     //! The sum is only available if there is more than one level.
     [[nodiscard]] auto lex_co_vars() const -> LexCoVarVec const & { return lex_co_vars_; }
 
-    //! Get the guards to optimize levels one after the other (if enabled).
-    [[nodiscard]] auto guards() const -> LevelGuards const & { return guards_; }
+    //! Check if levels can be optimized one after the other.
+    [[nodiscard]] auto separate() const -> bool { return separate_; }
 
   private:
-    MinimizeConstraint(Levels levels, bool sort, LevelGuards guards);
+    MinimizeConstraint(Levels levels, bool sort, bool separate);
 
     //! Combine the levels into one sum with coefficient vectors.
     void combine_levels_(bool sort);
@@ -242,8 +241,8 @@ class MinimizeConstraint final : public AbstractConstraint {
     std::vector<LexCoefficient::Term> lex_terms_;
     //! The sum over all levels.
     LexCoVarVec lex_co_vars_;
-    //! The guards to optimize levels one after the other.
-    LevelGuards guards_;
+    //! Whether levels can be optimized one after the other.
+    bool separate_;
 };
 
 //! Class to capture terms of form `a_0*x_0 + ... + a_n * x_n + fixed` in

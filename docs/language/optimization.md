@@ -142,6 +142,10 @@ to approach the optimum:
     slowly. If a target cannot be reached with a reasonable effort, it is given
     up temporarily; see option `--opt-limit`.
 
+The schemes `levels` and `bisect` have no effect if the search space is split
+among threads (`--parallel-mode=<n>,split`). They are also less effective when
+solving with assumptions.
+
 By default, the solver prefers values that lead to small costs for the variables
 in the objective. With option `--sign-opt=follow`, this is extended to variables
 that are connected to the objective by sums, which is useful if the objective is

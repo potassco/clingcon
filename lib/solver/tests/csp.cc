@@ -736,7 +736,7 @@ TEST_CASE_METHOD(Fixture, "prefer small costs", "[solving]") {
 }
 
 TEST_CASE_METHOD(Fixture, "separate levels", "[solving]") {
-    auto ctl = Clingo::Control{lib, {"0", "--rand-freq=0"}};
+    auto ctl = Clingo::Control{lib, {"0", "--rand-freq=0", "--enum-mode=user"}};
     auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
     prp.config() = make_config(0, 0, 0, 0, 0, 0, 9, true, false, false);
     prp.config().opt_scheme = OptScheme::Levels;
@@ -785,12 +785,12 @@ TEST_CASE_METHOD(Fixture, "bisect costs", "[solving]") {
     auto const *str =
         "{ a }. &dom{ 0..1000 } = x. &dom{ 0..1000 } = y. &sum{ x } >= 137 :- a. &sum{ x } >= 137 :- not a. "
         "&sum{ x; y } >= 1000. &minimize{ x@2; y@1 }.";
-    auto solve = [&](double factor, char const *threads, TargetLimit const &limit = DEFAULT_TARGET_LIMIT) -> size_t {
-        auto ctl = Clingo::Control{lib, {"0", thread_option(threads), OPT_STRATEGY, LEARN_EXPLICIT}};
+    auto solve = [&](char const *threads, TargetLimit const &limit = DEFAULT_TARGET_LIMIT) -> size_t {
+        auto ctl =
+            Clingo::Control{lib, {"0", thread_option(threads), OPT_STRATEGY, LEARN_EXPLICIT, "--enum-mode=user"}};
         auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
         prp.config() = make_config(0, 0, 0, 0, 0, 0, 1000, true, false, false);
         prp.config().opt_scheme = OptScheme::Bisect;
-        prp.config().target_factor = factor;
         prp.config().target_limit = limit;
         // start with large values
         prp.config().sign_minimize = SignMinimize::None;
@@ -805,7 +805,7 @@ TEST_CASE_METHOD(Fixture, "bisect costs", "[solving]") {
         ctl.ground();
         size_t num = 0;
         for (int call = 0; call != 2; ++call) {
-            CAPTURE(factor, threads, limit.min_effort, call);
+            CAPTURE(threads, limit.min_effort, call);
             auto hnd = SolveEventHandler{prp};
             auto res = ctl.solve({}, std::ref(hnd));
             REQUIRE(res.satisfiable());
@@ -816,12 +816,8 @@ TEST_CASE_METHOD(Fixture, "bisect costs", "[solving]") {
             for (size_t level = 0; level != 2; ++level) {
                 CAPTURE(level);
                 auto targets = stats["Targets"][level];
-                auto available = targets["Available"].value();
-                // it takes 10 steps to bisect the costs
-                REQUIRE(available == factor * 10);
-                REQUIRE(targets["Refuted"].value() + targets["Given up"].value() <= available);
                 // Note: The lower bound is already known in the second call.
-                if (call == 0 && factor >= 1 && limit.min_effort == DEFAULT_TARGET_LIMIT.min_effort) {
+                if (call == 0 && limit.min_effort == DEFAULT_TARGET_LIMIT.min_effort) {
                     REQUIRE(targets["Given up"].value() == 0);
                     REQUIRE((level > 0 || targets["Reached"].value() > 0));
                     REQUIRE((level > 0 || targets["Refuted"].value() > 0));
@@ -832,17 +828,15 @@ TEST_CASE_METHOD(Fixture, "bisect costs", "[solving]") {
         return num;
     };
     // the steps are doubled and then the range is halved
-    REQUIRE(solve(2, "-t1") < 40);
-    REQUIRE(solve(1, "-t1") < 40);
-    // continue without bisecting
-    auto num = solve(0.1, "-t1");
-    REQUIRE(num > 40);
-    REQUIRE(num < 500);
-    solve(0.5, "-t4");
+    REQUIRE(solve("-t1") < 40);
+    solve("-t4");
     // give up on targets whenever possible
+    //
+    // Note: Applications do not use guards when splitting. Here, it covers
+    // guards that depend on guiding paths.
     for (auto const *threads : {"-t1", "-t4", "-t4,split"}) {
         for (uint32_t effort : {0, 1, 10}) {
-            solve(2, threads, {.min_effort = effort});
+            solve(threads, {.min_effort = effort});
         }
     }
 }

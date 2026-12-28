@@ -35,7 +35,7 @@
 #include <limits>
 #include <mutex>
 #include <optional>
-#include <span>
+#include <utility>
 #include <vector>
 
 //! @file clingcon/objective.hh
@@ -79,8 +79,8 @@ class TargetSelector {
     //! Tell the selector that a target has been reached with the given effort.
     void reached(uint64_t effort);
 
-    //! Check if a target should be given up after the given effort.
-    [[nodiscard]] auto exhausted(uint64_t effort) const -> bool;
+    //! Get the effort after which a target should be given up.
+    [[nodiscard]] auto limit() const -> double;
 
     //! Tell the selector that the given target has been given up.
     void give_up(sum_t target, sum_t upper);
@@ -92,217 +92,157 @@ class TargetSelector {
     uint32_t failures_{0}; //!< number of targets given up in a row
 };
 
-//! Bound of the minimize constraint shared between threads.
-class SharedBound {
+//! The current state of an objective.
+//!
+//! If the levels are optimized one after the other, there is a target for the
+//! current level. Otherwise, all levels are optimized together.
+struct Objective {
+    //! Costs have to be lexicographically smaller than or equal to the bound.
+    //!
+    //! There is one value per level. It is empty if there is no bound yet.
+    CostVec bound;
+    size_t level{0};     //!< the current level; all levels before are optimal
+    uint64_t step{0};    //!< a unique number for the current target
+    sum_t target{0};     //!< the target for the cost on the current level
+    bool guarded{false}; //!< whether there has to be a guard
+    //! Whether the target has to be propagated.
+    //!
+    //! This is not necessary on the last level if the target accepts all better
+    //! costs because the bound already requires this.
+    bool restrictive{false};
+    //! The effort after which the target should be given up.
+    double limit{std::numeric_limits<double>::infinity()};
+};
+
+//! The objective shared among threads.
+//!
+//! All threads work on the same target. A target is settled once a thread
+//! refutes it, gives it up, or its level turns out to be optimal. The next
+//! target is then selected. Until then, it only decreases if there are better
+//! costs.
+class SharedObjective {
   public:
-    //! Remove the bound and set the limit for giving up on targets.
+    //! Remove the bound and optimize all levels together.
     //!
     //! This function must not be called during search.
-    void reset(TargetLimit const &limit = DEFAULT_TARGET_LIMIT);
+    void reset();
+
+    //! Optimize levels with the given lower bounds one after the other.
+    //!
+    //! This function must not be called during search.
+    void reset(TargetScheme scheme, TargetLimit const &limit, CostVec lower);
 
     //! Require costs to be strictly smaller than the given one.
     //!
+    //! The effort is the one spent by the calling thread on the current target.
     //! Returns false if the cost exceeds the current bound.
-    auto improve(CostVec cost) -> bool;
+    auto improve(CostVec cost, uint64_t effort) -> bool;
 
-    //! Update the given bound and version if there is a newer bound.
+    //! Update the given objective and version if there is a newer one.
     //!
-    //! Returns true if there was a newer bound. The version of a missing bound
-    //! is zero.
-    auto load(uint64_t &version, CostVec &bound) const -> bool;
+    //! Returns true if there was a newer objective.
+    auto load(uint64_t &version, Objective &objective) const -> bool;
 
-    //! Get the current target for the given level and step.
+    //! Settle the target because there are no better costs satisfying it.
     //!
-    //! The target is selected using the given scheme and lower bound. All
-    //! threads get the same target for the same step. It only changes if a
-    //! better cost falls below it and then decreases. There must be a bound.
+    //! This is ignored if the target has already been settled or there is no
+    //! bound yet.
+    void refute(uint64_t step);
+
+    //! Settle the target if the given effort is too high.
     //!
-    //! The effort is the one spent by the calling thread on the target so far.
-    auto target(size_t level, size_t step, TargetScheme scheme, sum_t lower, uint64_t effort) -> sum_t;
-
-    //! Give up on the current target if the given effort is too high.
-    //!
-    //! Returns true if the target has been given up now or before. Targets that
-    //! accept all better costs are never given up.
-    auto give_up(size_t level, size_t step, uint64_t effort) -> bool;
-
-    //! Check if the target for the given level and step has been given up.
-    [[nodiscard]] auto given_up(size_t level, size_t step) const -> bool;
-
-    //! Mark the target for the given level and step as refuted.
-    //!
-    //! This just affects the statistics.
-    void refuted(size_t level, size_t step);
-
-    //! Get statistics about the targets selected for the given level.
-    //!
-    //! The number of available targets is not set.
-    [[nodiscard]] auto statistics(size_t level) const -> TargetStatistics;
-
-    //! Get the largest cost that improves on the given level.
-    [[nodiscard]] static auto improving_cost(CostVec const &bound, size_t level) -> sum_t {
-        // Note: The bound of the last level is already smaller than its cost.
-        return bound[level] - (level + 1 < bound.size() ? 1 : 0);
-    }
-
-  private:
-    //! The state of a target.
-    enum class State : uint8_t { Open, Refuted, GivenUp };
-
-    //! The targets for a level.
-    struct Targets {
-        //! The target for a step.
-        struct Step {
-            sum_t target{std::numeric_limits<sum_t>::max()};
-            State state{State::Open};
-        };
-        std::vector<Step> steps;
-        TargetSelector selector;
-        uint64_t reached{0};
-    };
-
-    mutable std::mutex mutex_;
-    std::atomic<uint64_t> version_{0};
-    TargetLimit limit_{DEFAULT_TARGET_LIMIT};
-    CostVec bound_;
-    std::vector<Targets> targets_;
-};
-
-//! The progress when optimizing levels one after the other.
-struct MinimizeProgress {
-    size_t level{0}; //!< the current level; all levels before are optimal
-    size_t step{0};  //!< the index of the current guard of the level
-    //! A lower bound for the cost on the current level.
-    sum_t lower{std::numeric_limits<sum_t>::min()};
-    //! An upper bound for the cost on the current level.
-    //!
-    //! It only holds if the current guard is true and is unset otherwise.
-    std::optional<sum_t> upper;
-
-    friend auto operator==(MinimizeProgress const &a, MinimizeProgress const &b) -> bool = default;
-};
-
-//! Thread specific state of the minimize constraint.
-struct MinimizeState {
-    //! Current bound of the minimize constraint.
-    //!
-    //! There is one value per level of the constraint. It is empty if there is
-    //! no bound yet.
-    CostVec bound;
-    //! The version of the bound. See SharedBound::load.
-    uint64_t version{0};
-    //! The progress when optimizing levels one after the other.
-    MinimizeProgress progress;
-    //! The approximate effort spent on the current target.
-    //!
-    //! This is the number of checks while the current guard is true since the
-    //! last change of the bound or guard. Unlike the number of conflicts, it
-    //! also accounts for the time between conflicts.
-    uint64_t effort{0};
-    //! The number of optimal levels whose guards have been discarded.
-    size_t discarded{0};
-};
-
-//! Literals to optimize the levels of a minimize constraint one after the
-//! other.
-//!
-//! The guards of a level are used one after the other. If a guard is true, the
-//! cost on its level has to be smaller than or equal to a target, which
-//! decreases if there are better costs. Guards are otherwise unconstrained.
-//! Once a guard has been refuted, the target plus one is a lower bound for the
-//! cost and the next guard is used. The best cost is optimal if it cannot be
-//! improved without falling below the lower bound.
-//!
-//! A target can also be given up if it is too difficult. Its guard is then made
-//! false without obtaining a lower bound. Furthermore, all guards of optimal
-//! levels are made false. If another thread still works on such a level, it can
-//! consider them refuted. This is correct because targets are always smaller
-//! than the best cost, which is optimal.
-//!
-//! Except for the last level, the last guard of a level accepts all better
-//! costs. Refuting it always shows that the best cost is optimal. The last
-//! level does not need such a guard because all solutions have to improve its
-//! cost once the other levels are optimal. Constant levels are always optimal
-//! and do not have guards.
-class LevelGuards {
-  public:
-    //! The smallest and largest possible cost on a level.
-    struct Range {
-        sum_t lower;
-        sum_t upper;
-    };
-
-    //! Do not use guards.
-    LevelGuards() = default;
-
-    //! Create guards for levels with the given costs.
-    //!
-    //! There are only guards if enabled in the configuration. Their literals
-    //! are taken from the given vector, which is extended or shortened as
-    //! needed. It should be passed again in later solve steps to reuse them.
-    LevelGuards(Config const &config, InitClauseCreator &cc, std::span<Range const> costs,
-                std::vector<lit_t> &literals);
-
-    //! Check if there are no guards.
-    [[nodiscard]] auto empty() const -> bool { return levels_.empty(); }
+    //! Targets that accept all better costs are never given up.
+    void give_up(uint64_t step, uint64_t effort);
 
     //! Get statistics about the targets for each level.
     //!
-    //! The result is empty if there are no guards to bisect costs.
-    [[nodiscard]] auto statistics(SharedBound const &shared) const -> std::vector<TargetStatistics>;
-
-    //! Get the literal of the current guard or 0 if there is none.
-    [[nodiscard]] auto literal(MinimizeProgress const &progress) const -> lit_t;
-
-    //! Add clauses to detect refuted guards and to give up on targets.
-    //!
-    //! This has to be called before updating the state.
-    [[nodiscard]] auto add_clauses(AbstractClauseCreator &cc, SharedBound &shared, MinimizeState &state) const -> bool;
-
-    //! Update the given state to the current assignment and shared bound.
-    //!
-    //! Returns true if the state changed.
-    [[nodiscard]] auto update(Clingo::Assignment const &ass, SharedBound &shared, MinimizeState &state) const -> bool;
-
-    //! Get the next guard to make true.
-    //!
-    //! Guards have to be decided before all other literals to optimize levels
-    //! one after the other. This includes the guards that are not used yet
-    //! because the current level might turn out to be optimal at any time. The
-    //! function returns 0 if there is no such guard.
-    [[nodiscard]] auto decide(Clingo::Assignment const &ass, MinimizeState const &state) const -> lit_t;
+    //! The result is empty if costs are not bisected.
+    [[nodiscard]] auto statistics() const -> std::vector<TargetStatistics>;
 
   private:
-    //! A literal with the scheme to select its targets.
-    struct Guard {
-        lit_t lit;
-        TargetScheme scheme;
-    };
-    //! The guards for a level.
-    struct Level {
-        std::vector<Guard> guards; //!< the guards in the order they are used
-        sum_t lower;               //!< a lower bound for the cost
-    };
+    //! Get the largest cost that improves on the current level.
+    [[nodiscard]] auto improving_cost_() const -> sum_t;
 
-    //! Get the current guard or a null pointer if there is none.
-    [[nodiscard]] auto guard_(MinimizeProgress const &progress) const -> Guard const *;
+    //! Skip optimal levels and publish the objective.
+    //!
+    //! Furthermore, select a new target if requested or the level changed.
+    void update_(bool select);
 
-    //! Check if a guard is false in the whole solve step.
+    mutable std::mutex mutex_;
+    std::atomic<uint64_t> version_{0};
+    Objective objective_;
+    TargetScheme scheme_{TargetScheme::Linear};
+    TargetLimit limit_;
+    TargetSelector selector_{limit_};
+    CostVec lower_; //!< lower bounds for the levels; empty if optimized together
+    std::vector<TargetStatistics> stats_;
+};
+
+//! Thread specific state of an objective.
+//!
+//! If a target has to be guarded, there is a literal requiring the cost to be
+//! smaller than or equal to it. The guard is otherwise unconstrained and
+//! should be decided before all other literals. If the guard is false because of the
+//! current solve step alone, the target has been refuted.
+//!
+//! The literals are local to the thread and added when needed. Once a target
+//! has been settled, its guard is made false. This lets the solver backjump and
+//! the next guard can be decided early.
+class ObjectiveState {
+  public:
+    //! Synchronize with the shared objective.
+    //!
+    //! Returns false if propagation has to stop. In this case, the function has
+    //! to be called again later.
+    [[nodiscard]] auto update(AbstractClauseCreator &cc, SharedObjective &shared) -> bool;
+
+    //! Check if the objective changed since the last call to this function.
+    [[nodiscard]] auto changed() -> bool { return std::exchange(changed_, false); }
+
+    //! Get the literal to decide next or 0 if there is none.
+    [[nodiscard]] auto decide(Clingo::Assignment const &ass) const -> lit_t;
+
+    //! Get the objective.
+    [[nodiscard]] auto objective() const -> Objective const & { return objective_; }
+
+    //! Get the guard if it is true and there is a target to propagate.
+    [[nodiscard]] auto active_guard() const -> std::optional<lit_t> {
+        return active_ ? std::optional{guard_} : std::nullopt;
+    }
+
+    //! The approximate effort spent on the current target.
+    //!
+    //! This is the number of checks while the current guard is true since the
+    //! last change of the objective. Unlike the number of conflicts, it also
+    //! accounts for the time between conflicts.
+    [[nodiscard]] auto effort() const -> uint64_t { return effort_; }
+
+  private:
+    //! Check if the guard is false in the whole solve step.
     //!
     //! A guard can also be false because of a decision or an assumption about a
     //! part of the search space, which does not refute it.
-    [[nodiscard]] auto is_refuted_(Clingo::Assignment const &ass, lit_t lit) const -> bool;
+    [[nodiscard]] auto is_refuted_(Clingo::Assignment const &ass) const -> bool;
 
-    //! The guards for each level.
-    std::vector<Level> levels_;
-    //! A literal that is added as a tagged fact by each solver.
+    //! Load the shared objective.
+    void load_(SharedObjective const &shared);
+
+    Objective objective_;
+    uint64_t version_{0}; //!< the version of the objective
+    uint64_t effort_{0};
+    uint64_t step_{0}; //!< the step of the guard
+    lit_t guard_{0};   //!< the current guard or 0 if there is none
+    //! A literal that is added as a tagged fact.
     //!
     //! All literals up to its decision level hold in the current solve step.
     //! Literals on higher levels might depend on assumptions about a part of
     //! the search space, for example, if it is split among threads. Hence,
-    //! guards are often not refuted with assumptions or multiple threads. The
-    //! remaining levels are then optimized together.
+    //! guards are often not refuted with assumptions. The remaining levels are
+    //! then optimized together.
     lit_t fact_{0};
+    bool fixed_{false}; //!< whether the guard has to be true
+    bool active_{false};
+    bool changed_{false};
 };
 
 } // namespace Clingcon

@@ -181,6 +181,12 @@ class Propagator final : public Clingo::Heuristic {
     //! they are ignored.
     void set_opt_mode(bool selected) { opt_mode_ = selected; }
 
+    //! Set whether the search space is split among threads.
+    //!
+    //! Levels are then always optimized together because solvers whose first
+    //! decision is a thread-local literal cannot be split.
+    void set_split_search(bool split) { split_search_ = split; }
+
     //! Check if the propagator has a minimize constraint.
     [[nodiscard]] auto has_minimize() const -> bool { return minimize_ != nullptr; }
     //! Get a reference to the propagator's minimize constraint.
@@ -189,10 +195,10 @@ class Propagator final : public Clingo::Heuristic {
         return *minimize_;
     }
 
-    //! Create the guards to optimize the given levels one after the other.
+    //! Prepare to optimize the given levels one after the other.
     //!
-    //! The result is empty if this is not enabled.
-    auto create_level_guards(InitClauseCreator &cc, std::span<MinimizeConstraint::Level const> levels) -> LevelGuards;
+    //! Returns false if this is not enabled.
+    auto prepare_objective(std::span<MinimizeConstraint::Level const> levels) -> bool;
 
     //! Removes the minimize constraint from the lookup lists.
     auto remove_minimize() -> UniqueMinimizeConstraint;
@@ -270,12 +276,12 @@ class Propagator final : public Clingo::Heuristic {
     SigSet show_signature_;                 //!< signatures to show
     AuxMap aux_map_;                        //!< map from (var, cond) pairs to aux vars
     MinimizeConstraint *minimize_{nullptr}; //!< minimize constraint
-    SharedBound minimize_bound_;            //!< bound of the minimize constraint
+    SharedObjective objective_;             //!< state of the minimize constraint
     Directives directives_;                 //!< directives to select variables and values to decide on
-    std::vector<lit_t> guard_literals_;     //!< literals for guards that are reused in later solve steps
     std::optional<Clingo::Logger> logger_;  //!< logger to warn once per step about mixed objectives
     bool ignored_directives_{false};        //!< whether there are directives that no solver follows
     bool opt_mode_{false};                  //!< whether a mode or bounds to optimize have been selected
+    bool split_search_{false};              //!< whether the search space is split among threads
     bool warned_opt_mode_{false};           //!< whether there has been a warning about the mode
     bool show_{false};                      //!< whether there is a show statement
 };

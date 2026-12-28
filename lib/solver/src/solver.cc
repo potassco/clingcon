@@ -301,7 +301,7 @@ void Solver::copy_state(Solver const &master) {
     split_last_ = master.split_last_;
     trail_offset_ = master.trail_offset_;
     minimize_level_ = master.minimize_level_;
-    minimize_state_ = master.minimize_state_;
+    objective_state_ = master.objective_state_;
 
     // copy var states and lookups
     var2vs_ = master.var2vs_;
@@ -337,7 +337,7 @@ auto Solver::add_variable(val_t min_int, val_t max_int) -> var_t {
 }
 
 void Solver::update_minimize(AbstractConstraint &constraint, level_t level, bool changed) {
-    if (!minimize_state_.bound.empty() && (changed || level < minimize_level_)) {
+    if (!objective_state_.objective().bound.empty() && (changed || level < minimize_level_)) {
         minimize_level_ = level;
         Level::mark_todo(*this, constraint_state(constraint));
     }
@@ -971,7 +971,7 @@ void Solver::update() {
     directives_ = {};
 
     // reset minimize state
-    minimize_state_ = {};
+    objective_state_ = {};
     minimize_level_ = 0;
 
     // remove solve step local variables from litmap_

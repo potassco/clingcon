@@ -776,8 +776,8 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
     using LinearConstraintState::LinearConstraintState;
 
     void attach(Solver &solver) override {
-        // Note: If there are guards, levels are also propagated on their own.
-        if (single_level_() || !constraint_.guards().empty()) {
+        // Note: Separate levels are also propagated on their own.
+        if (single_level_() || constraint_.separate()) {
             for (auto const &level : constraint_.levels()) {
                 for (auto [co, var] : level.co_vars) {
                     solver.add_var_watch(var, co, *this);
@@ -796,31 +796,31 @@ class MinimizeConstraintState final : public LinearConstraintState<MinimizeConst
     //! If levels are optimized one after the other, just the cost on the
     //! current level is restricted.
     [[nodiscard]] auto propagate(Solver &solver, AbstractClauseCreator &cc) -> bool override {
-        auto const &state = solver.minimize_state();
-        auto const &bound = state.bound;
-        auto const &progress = state.progress;
+        auto const &state = solver.objective_state();
+        auto const &objective = state.objective();
+        auto const &bound = objective.bound;
         if (bound.empty()) {
             return true;
         }
         auto const &levels = constraint_.levels();
         assert(bound.size() == levels.size());
         // the best solution is optimal
-        if (progress.level == levels.size()) {
+        if (objective.level == levels.size()) {
             return add_clause_(cc, solver.temp_reason());
         }
         // Note: The guards refuted so far are not part of the reasons because
         // their refutations hold in the current solve step.
-        for (size_t i = 0; i != progress.level; ++i) {
+        for (size_t i = 0; i != objective.level; ++i) {
             if (!propagate_bound_(solver, cc, levels[i].co_vars, bound[i])) {
                 return false;
             }
         }
-        auto const &co_vars = levels[progress.level].co_vars;
-        if (progress.upper) {
-            return propagate_bound_(solver, cc, co_vars, *progress.upper, -constraint_.guards().literal(progress));
+        auto const &co_vars = levels[objective.level].co_vars;
+        if (auto guard = state.active_guard(); guard) {
+            return propagate_bound_(solver, cc, co_vars, objective.target, -*guard);
         }
-        return progress.level + 1 == levels.size() ? propagate_bound_(solver, cc, co_vars, bound.back())
-                                                   : propagate_bound_(solver, cc, constraint_.lex_co_vars(), bound);
+        return objective.level + 1 == levels.size() ? propagate_bound_(solver, cc, co_vars, bound.back())
+                                                    : propagate_bound_(solver, cc, constraint_.lex_co_vars(), bound);
     }
 
     //! Objectives do not restrict the solutions.
@@ -964,8 +964,8 @@ auto SumConstraint::create_state() -> UniqueConstraintState {
     return UniqueConstraintState{new SumConstraintState{*this}};
 }
 
-MinimizeConstraint::MinimizeConstraint(Levels levels, bool sort, LevelGuards guards)
-    : levels_{std::move(levels)}, guards_{std::move(guards)} {
+MinimizeConstraint::MinimizeConstraint(Levels levels, bool sort, bool separate)
+    : levels_{std::move(levels)}, separate_{separate} {
     assert(std::ranges::is_sorted(levels_, std::greater{}, &Level::priority));
     if (sort) {
         for (auto &level : levels_) {

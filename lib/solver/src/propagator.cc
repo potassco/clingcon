@@ -239,11 +239,11 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
     //!
     //! This has to be called after finishing.
     auto prepare_minimize() -> UniqueMinimizeConstraint {
-        auto guards = propagator_.create_level_guards(cc_, levels_);
         if (levels_.empty()) {
             return nullptr;
         }
-        return MinimizeConstraint::create(std::move(levels_), propagator_.config().sort_constraints, std::move(guards));
+        auto separate = propagator_.prepare_objective(levels_);
+        return MinimizeConstraint::create(std::move(levels_), propagator_.config().sort_constraints, separate);
     }
 
   private:
@@ -415,7 +415,8 @@ void Propagator::on_model(Clingo::Model &model) {
             logger_.reset();
         }
         // Note: Costs are compared without adjustments.
-        auto const &solver = solver_(model.thread_id());
+        auto &solver = solver_(model.thread_id());
+        auto effort = solver.objective_state().effort();
         auto const &levels = minimize_->levels();
         // Note: Like in clasp, priorities are not shown if there is just one
         // or if they are consecutive and end with zero.
@@ -437,7 +438,7 @@ void Propagator::on_model(Clingo::Model &model) {
             }
         }
         symbols.emplace_back(Clingo::Function(lib_, "__csp_cost", {Clingo::String(lib_, oss.str())}));
-        if (minimize_bound_.improve(std::move(sums))) {
+        if (objective_.improve(std::move(sums), effort)) {
             stats_step_.cost = std::move(cost);
         }
     }
@@ -447,7 +448,7 @@ void Propagator::on_model(Clingo::Model &model) {
 
 void Propagator::on_statistics(Clingo::Stats step, Clingo::Stats accu) {
     if (minimize_ != nullptr) {
-        stats_step_.targets = minimize_->guards().statistics(minimize_bound_);
+        stats_step_.targets = objective_.statistics();
     }
     stats_accu_.accu(stats_step_);
     add_statistics_(step, stats_step_);
@@ -475,7 +476,6 @@ void Propagator::add_statistics_(Clingo::Stats root, Statistics &stats) {
         for (size_t i = 0, n = std::max(stats.targets.size(), levels.size()); i != n; ++i) {
             auto const target = i < stats.targets.size() ? stats.targets[i] : TargetStatistics{};
             auto level = levels.ensure(i, StatsType::map).map();
-            level.insert("Available", StatsType::value) = static_cast<double>(target.available);
             level.insert("Reached", StatsType::value) = static_cast<double>(target.reached);
             level.insert("Refuted", StatsType::value) = static_cast<double>(target.refuted);
             level.insert("Given up", StatsType::value) = static_cast<double>(target.given_up);
@@ -706,7 +706,7 @@ void Propagator::do_init(Clingo::Assignment assignment, Clingo::PropagateInit in
     auto had_minimize = minimize != nullptr;
 
     // remove solve step local bounds, solve step local literals, and fixed literals
-    minimize_bound_.reset(config_.target_limit);
+    objective_.reset();
     for (auto &solver : solvers_) {
         solver.update();
     }
@@ -893,12 +893,11 @@ void Propagator::do_check(Clingo::Assignment ass, Clingo::PropagateControl contr
     ControlClauseCreator cc{ass, control, solver.statistics()};
 
     if (minimize_ != nullptr) {
-        auto const &guards = minimize_->guards();
-        if (!guards.add_clauses(cc, minimize_bound_, solver.minimize_state())) {
+        auto &state = solver.objective_state();
+        if (!state.update(cc, objective_)) {
             return;
         }
-        auto changed = guards.update(ass, minimize_bound_, solver.minimize_state());
-        solver.update_minimize(*minimize_, dl, changed);
+        solver.update_minimize(*minimize_, dl, state.changed());
     }
 
     if (!solver.check(cc, config_.check_state)) {
@@ -924,7 +923,7 @@ void Propagator::do_undo(Clingo::Assignment assignment, [[maybe_unused]] Clingo:
 auto Propagator::do_decide(Clingo::Assignment assign, lit_t fallback) -> lit_t {
     auto &solver = solver_(assign.thread_id());
     if (minimize_ != nullptr) {
-        if (auto guard = minimize_->guards().decide(assign, solver.minimize_state()); guard != 0) {
+        if (auto guard = solver.objective_state().decide(assign); guard != 0) {
             return guard;
         }
     }
@@ -969,20 +968,21 @@ void Propagator::add_minimize_(UniqueMinimizeConstraint minimize) {
     add_constraint_(std::move(minimize));
 }
 
-auto Propagator::create_level_guards(InitClauseCreator &cc, std::span<MinimizeConstraint::Level const> levels)
-    -> LevelGuards {
-    std::vector<LevelGuards::Range> costs;
-    if (!master_().translate_minimize()) {
-        for (auto const &level : levels) {
-            auto &[lower, upper] = costs.emplace_back(0, 0);
-            for (auto [co, var] : level.co_vars) {
-                auto const &vs = master_().var_state(var);
-                lower += static_cast<sum_t>(co) * (co > 0 ? vs.lower_bound() : vs.upper_bound());
-                upper += static_cast<sum_t>(co) * (co > 0 ? vs.upper_bound() : vs.lower_bound());
-            }
+auto Propagator::prepare_objective(std::span<MinimizeConstraint::Level const> levels) -> bool {
+    if (!config_.guard_levels() || split_search_ || master_().translate_minimize()) {
+        return false;
+    }
+    CostVec costs;
+    for (auto const &level : levels) {
+        auto &lower = costs.emplace_back(0);
+        for (auto [co, var] : level.co_vars) {
+            auto const &vs = master_().var_state(var);
+            lower += static_cast<sum_t>(co) * (co > 0 ? vs.lower_bound() : vs.upper_bound());
         }
     }
-    return {config_, cc, costs, guard_literals_};
+    auto scheme = config_.opt_scheme == OptScheme::Bisect ? TargetScheme::Bisect : TargetScheme::Linear;
+    objective_.reset(scheme, config_.target_limit, std::move(costs));
+    return true;
 }
 
 auto Propagator::remove_minimize() -> UniqueMinimizeConstraint {

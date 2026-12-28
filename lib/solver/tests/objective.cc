@@ -50,92 +50,133 @@ TEST_CASE("target selector", "[objective]") {
     REQUIRE(sel.select(0, 97) == 97);
     sel.give_up(97, 97);
     REQUIRE(sel.select(0, 97) == 97);
-    // the distance does not overflow
+    // neither the distance nor targets overflow
     for (int i = 0; i != 200; ++i) {
         sel.reached(1);
     }
     REQUIRE(sel.select(-1000, 1000) == 0);
+    auto low = std::numeric_limits<sum_t>::min() + 10;
+    REQUIRE(sel.select(low, low + 2) == low + 1);
 }
 
 TEST_CASE("target selector effort", "[objective]") {
-    auto limit = [](TargetSelector const &sel) -> uint64_t {
-        uint64_t effort = 0;
-        while (!sel.exhausted(effort)) {
-            ++effort;
-        }
-        return effort;
-    };
     TargetSelector sel{{.min_effort = 10}};
-    auto initial = limit(sel);
+    auto initial = sel.limit();
     REQUIRE(initial == 10);
     // the limit grows with targets given up in a row
     sel.give_up(5, 10);
-    auto once = limit(sel);
+    auto once = sel.limit();
     REQUIRE(once > initial);
     sel.give_up(7, 10);
-    REQUIRE(limit(sel) > once);
+    REQUIRE(sel.limit() > once);
     // but only depends on the average effort if targets are reached
     sel.reached(1);
-    REQUIRE(limit(sel) == initial);
+    REQUIRE(sel.limit() == initial);
     sel.reached(100000);
-    auto high = limit(sel);
+    auto high = sel.limit();
     REQUIRE(high > 100000);
     sel.reached(1);
-    REQUIRE(limit(sel) < high);
+    REQUIRE(sel.limit() < high);
 }
 
-TEST_CASE("shared bound", "[objective]") {
-    auto linear = TargetScheme::Linear;
-    auto bisect = TargetScheme::Bisect;
-    SharedBound shared;
-    REQUIRE(shared.improve({10, 5}));
-    // the first level can stay the same but the last one has to improve
-    REQUIRE(SharedBound::improving_cost({10, 4}, 0) == 9);
-    REQUIRE(SharedBound::improving_cost({10, 4}, 1) == 4);
-    REQUIRE(shared.target(0, 0, bisect, 0, 1) == 9);
-    REQUIRE(shared.target(1, 0, bisect, -10, 1) == 4);
-    REQUIRE(shared.target(0, 1, linear, 0, 1) == 9);
-    // targets only change if there is a cost smaller than or equal to them
-    REQUIRE(shared.improve({10, 4}));
-    REQUIRE(shared.target(0, 0, bisect, 0, 1) == 9);
-    REQUIRE(shared.improve({9, 8}));
-    REQUIRE(shared.target(0, 0, bisect, 0, 1) == 7);
-    REQUIRE(shared.target(0, 1, linear, 0, 1) == 8);
-    REQUIRE(shared.improve({8, 8}));
-    REQUIRE(shared.target(0, 0, bisect, 0, 1) == 7);
-    REQUIRE(!shared.improve({9, 0}));
-    // give up
-    REQUIRE(!shared.given_up(0, 0));
-    REQUIRE(!shared.give_up(0, 0, 0));
-    REQUIRE(shared.improve({8, 6}));
-    REQUIRE(shared.improve({7, 6}));
-    REQUIRE(shared.target(0, 0, bisect, 0, 1) == 3);
+TEST_CASE("shared objective", "[objective]") {
     constexpr uint64_t effort = 1000000;
-    REQUIRE(shared.give_up(0, 0, effort));
-    REQUIRE(shared.give_up(0, 0, 0));
-    REQUIRE(shared.given_up(0, 0));
-    REQUIRE(shared.target(0, 2, bisect, 0, 1) == 5);
-    // targets that accept all better costs are not given up
-    REQUIRE(shared.target(0, 1, linear, 0, 1) == 6);
-    REQUIRE(!shared.give_up(0, 1, effort));
-    // there is no such target
-    REQUIRE(!shared.give_up(7, 0, effort));
-    REQUIRE(!shared.give_up(0, 7, effort));
-    REQUIRE(!shared.given_up(7, 0));
-    REQUIRE(!shared.given_up(0, 7));
-    // each target is only counted once and stays given up
-    shared.refuted(0, 2);
-    shared.refuted(0, 2);
-    shared.refuted(0, 0);
-    auto stats = shared.statistics(0);
-    REQUIRE(stats.reached == 2);
-    REQUIRE(stats.refuted == 1);
-    REQUIRE(stats.given_up == 1);
-    REQUIRE(shared.statistics(1).reached == 0);
-    REQUIRE(shared.statistics(7).reached == 0);
-    shared.reset();
-    REQUIRE(shared.statistics(0).reached == 0);
-    REQUIRE(!shared.given_up(0, 0));
+    SharedObjective shared;
+    Objective obj;
+    uint64_t version = 0;
+    auto load = [&]() -> bool { return shared.load(version, obj); };
+    // check if the target has been settled since the last call
+    auto settled = [&, step = uint64_t{0}]() mutable -> bool {
+        load();
+        return std::exchange(step, obj.step) != obj.step;
+    };
+
+    SECTION("joint") {
+        REQUIRE(shared.improve({10, 5}, 0));
+        REQUIRE(load());
+        REQUIRE(!load());
+        // the last level has to improve
+        REQUIRE(obj.bound == CostVec{10, 4});
+        REQUIRE(obj.level == 0);
+        REQUIRE(!obj.guarded);
+        REQUIRE(!shared.improve({10, 5}, 0));
+        REQUIRE(shared.statistics().empty());
+    }
+    SECTION("levels") {
+        shared.reset(TargetScheme::Linear, {}, {0, 0});
+        REQUIRE(load());
+        REQUIRE(obj.guarded);
+        // there is no target yet
+        shared.refute(obj.step);
+        REQUIRE(!load());
+        REQUIRE(shared.improve({10, 5}, 0));
+        REQUIRE((load() && obj.target == 9));
+        REQUIRE(shared.improve({8, 7}, 0));
+        REQUIRE((load() && obj.target == 7 && !settled()));
+        // all better costs are accepted
+        shared.give_up(obj.step, effort);
+        REQUIRE(!load());
+        shared.refute(obj.step);
+        REQUIRE(settled());
+        REQUIRE(obj.level == 1);
+        REQUIRE(!obj.guarded);
+        // the lower bound has been reached
+        REQUIRE(shared.improve({8, 0}, 0));
+        REQUIRE(load());
+        REQUIRE(obj.level == 2);
+        REQUIRE(shared.statistics().empty());
+    }
+    SECTION("bisect") {
+        shared.reset(TargetScheme::Bisect, {}, {0, -10});
+        REQUIRE(shared.improve({10, 5}, 0));
+        REQUIRE((load() && obj.target == 9));
+        REQUIRE(obj.restrictive);
+        // targets only change if the cost falls below them
+        REQUIRE(shared.improve({10, 4}, 1));
+        REQUIRE((load() && obj.target == 9));
+        REQUIRE(shared.improve({9, 8}, 1));
+        REQUIRE((load() && obj.target == 7));
+        REQUIRE(shared.improve({8, 8}, 1));
+        REQUIRE((load() && obj.target == 7));
+        REQUIRE(shared.improve({7, 6}, 1));
+        REQUIRE((load() && obj.target == 3));
+        REQUIRE(!settled());
+        // give up
+        shared.give_up(obj.step, 0);
+        REQUIRE(!load());
+        auto old = obj.step;
+        shared.give_up(old, effort);
+        REQUIRE(settled());
+        REQUIRE(obj.target == 5);
+        // targets are only settled once
+        shared.give_up(old, effort);
+        shared.refute(old);
+        REQUIRE(!load());
+        // the best cost is optimal
+        shared.refute(obj.step);
+        REQUIRE(settled());
+        REQUIRE(obj.target == 6);
+        shared.refute(obj.step);
+        REQUIRE(settled());
+        REQUIRE(obj.level == 1);
+        // the first target on the last level accepts all better costs
+        REQUIRE(obj.guarded);
+        REQUIRE(obj.target == 5);
+        REQUIRE(!obj.restrictive);
+        REQUIRE(shared.improve({7, 3}, 1));
+        REQUIRE((load() && obj.target == 1 && obj.restrictive));
+        // costs have been bisected
+        auto stats = shared.statistics();
+        REQUIRE(stats.size() == 2);
+        REQUIRE(stats[0].reached == 2);
+        REQUIRE(stats[0].refuted == 2);
+        REQUIRE(stats[0].given_up == 1);
+        REQUIRE(stats[1].reached == 1);
+        shared.reset();
+        REQUIRE(load());
+        REQUIRE((obj.bound.empty() && !obj.guarded));
+        REQUIRE(shared.statistics().empty());
+    }
 }
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers)

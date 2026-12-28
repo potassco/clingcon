@@ -93,7 +93,6 @@ constexpr uint32_t DEFAULT_CYCLE_LIMIT{8};
 constexpr uint32_t DEFAULT_DOMAIN_LIMIT{1000};
 constexpr uint32_t DEFAULT_SPLIT_LIMIT{0};
 constexpr OptScheme DEFAULT_OPT_SCHEME{OptScheme::Joint};
-constexpr double DEFAULT_TARGET_FACTOR{2};
 constexpr TargetLimit DEFAULT_TARGET_LIMIT{};
 constexpr SignMinimize DEFAULT_SIGN_MINIMIZE{SignMinimize::Direct};
 constexpr bool DEFAULT_CHECK_SOLUTION{true};
@@ -162,10 +161,6 @@ class Config {
     bool propagate_hall{DEFAULT_PROPAGATE_HALL};
     //! The scheme to optimize objectives that are not translated.
     OptScheme opt_scheme{DEFAULT_OPT_SCHEME};
-    //! The number of targets relative to the steps needed to bisect the costs.
-    //!
-    //! More than one target per step is useful because targets can be given up.
-    double target_factor{DEFAULT_TARGET_FACTOR};
     //! The limit when to give up on targets.
     TargetLimit target_limit{DEFAULT_TARGET_LIMIT};
     //! Prefer small costs when choosing the signs of order literals.

@@ -347,40 +347,6 @@ class ConfigPB {
     Config *cfg_;
 };
 
-class ConfigOptScheme {
-  public:
-    explicit ConfigOptScheme(Config &cfg) : cfg_{&cfg} {}
-
-    void set(std::string_view value) {
-        auto comma = value.find(',');
-        auto scheme = parse_value<OptScheme>(value.substr(0, comma));
-        auto factor = DEFAULT_TARGET_FACTOR;
-        if (comma != std::string_view::npos) {
-            if (scheme != OptScheme::Bisect) {
-                throw std::invalid_argument("invalid argument");
-            }
-            factor = parse_num<double>(value.substr(comma + 1), 0, MAX_FACTOR);
-        }
-        cfg_->opt_scheme = scheme;
-        cfg_->target_factor = factor;
-    }
-
-    [[nodiscard]] auto get() const -> std::optional<std::string> {
-        std::ostringstream out;
-        out << print_value(cfg_->opt_scheme);
-        if (cfg_->opt_scheme == OptScheme::Bisect) {
-            out << "," << cfg_->target_factor;
-        }
-        return std::move(out).str();
-    }
-
-  private:
-    //! Limit for the factor to not introduce too many literals.
-    static constexpr double MAX_FACTOR = 1000;
-
-    Config *cfg_;
-};
-
 class ConfigOptLimit {
   public:
     explicit ConfigOptLimit(Config &cfg) : cfg_{&cfg} {}
@@ -469,15 +435,13 @@ auto desc_clauses() {
 auto desc_opt_scheme() {
     return format("Configure how to optimize objectives [", print_value(DEFAULT_OPT_SCHEME),
                   "]\n"
-                  "      <arg>: {joint|levels|bisect[,<f>]}\n"
+                  "      <arg>: {joint|levels|bisect}\n"
                   "        joint : optimize all priorities together\n"
                   "        levels: optimize priorities one after the other\n"
                   "        bisect: like levels but also bisect costs\n"
-                  "          <f>: number of targets relative to steps to bisect costs [",
-                  DEFAULT_TARGET_FACTOR,
-                  "]\n"
                   "      Note: objectives are only translated with joint;\n"
-                  "            levels and bisect must be selected before solving first");
+                  "            levels and bisect must be selected before solving first\n"
+                  "            and have no effect if the search space is split among threads");
 }
 
 auto desc_sign() {
@@ -684,7 +648,7 @@ struct clingcon_theory {
             cnf.add("clingcon.translate_distinct", desc_distinct(), ConfigDistinct{theory_cfg});
             cnf.add("clingcon.translate_opt", desc_opt(), ConfigOpt{theory_cfg});
             cnf.add("clingcon.add_order_clauses", desc_order(), ConfigRef{theory_cfg.add_order_clauses});
-            cnf.add("clingcon.opt_scheme", desc_opt_scheme(), ConfigOptScheme{theory_cfg});
+            cnf.add("clingcon.opt_scheme", desc_opt_scheme(), ConfigRef{theory_cfg.opt_scheme});
             cnf.add("clingcon.opt_limit", ConfigOptLimit::desc(), ConfigOptLimit{theory_cfg});
             cnf.add("clingcon.min_int", desc_min(), ConfigMin{theory_cfg});
             cnf.add("clingcon.max_int", desc_max(), ConfigMax{theory_cfg});
@@ -740,6 +704,8 @@ struct clingcon_theory {
             theory->configure_enumeration(ctl);
             theory->configure_watches(ctl);
             theory->warn_record(ctl);
+            auto parallel = std::string{ctl.config()["solve"]["parallel_mode"].value().value_or("1")};
+            theory->propagator.set_split_search(!parallel.starts_with("1,") && parallel.ends_with(",split"));
             theory->propagator.set_opt_mode(ctl.config()["solve"]["opt_mode"].value() != "opt");
         }
         CLINGO_CATCH;
@@ -846,7 +812,7 @@ struct clingcon_theory {
             opts.add_flag(group, "add-order-clauses", desc_order(), config.add_order_clauses);
 
             // propagation
-            opts.add(group, "opt-scheme", desc_opt_scheme(), parser(ConfigOptScheme{config}));
+            opts.add(group, "opt-scheme", desc_opt_scheme(), parser(ConfigRef{config.opt_scheme}));
             opts.add(group, "opt-limit", ConfigOptLimit::desc(), parser(ConfigOptLimit{config}), false,
                      "<n>[,<f>[,<g>]]");
             opts.add(group, "order-heuristic", desc_heuristic(), parser_thread(ConfigHeuristic{config}), true);

@@ -494,7 +494,7 @@ TEST_CASE_METHOD(Fixture, "solving task-assignment", "[clingo]") {
     cfg["clingcon.translate_pb"] = "1.5";
     cfg["clingcon.translate_distinct"] = "2";
     cfg["clingcon.translate_opt"] = "0";
-    cfg["clingcon.opt_scheme"] = GENERATE("joint", "bisect,0.5");
+    cfg["clingcon.opt_scheme"] = GENERATE("joint", "bisect");
     cfg["clingcon.add_order_clauses"] = on_off;
     cfg["clingcon.propagate_hall"] = on_off;
     cfg["clingcon.min_int"] = "-1000";
@@ -512,6 +512,24 @@ TEST_CASE_METHOD(Fixture, "solving task-assignment", "[clingo]") {
     auto result = solve(ctl);
     REQUIRE(solve(ctl) == sols());
 }
+
+#ifndef __EMSCRIPTEN__
+TEST_CASE_METHOD(Fixture, "bisect costs with threads", "[clingo]") {
+    // costs are not bisected if the search space is split among threads
+    auto [mode, expected] = GENERATE(Catch::Generators::table<char const *, bool>(
+        {{"1", true}, {"1,split", true}, {"2,compete", true}, {"2,split", false}, {"16,split", false}}));
+    CAPTURE(mode);
+    ctl.config()["solve"]["parallel_mode"] = mode;
+    cfg["clingcon.opt_scheme"] = "bisect";
+    theory.rewrite(lib, ctl, "&dom { 1..9 } = x. &minimize { x }.");
+    ctl.ground();
+    theory.prepare(ctl);
+    auto result = solve(ctl, true);
+    REQUIRE(result.size() == 1);
+    REQUIRE(result.front().first == AV{{Function(lib, "x"), 1}});
+    REQUIRE(ctl.stats()["user_step"]["Clingcon"].map().contains("Targets") == expected);
+}
+#endif
 
 TEST_CASE_METHOD(Fixture, "configuration values", "[clingo]") {
     auto check = [this](char const *key, std::string_view value, std::string_view expected) -> void {
@@ -534,13 +552,12 @@ TEST_CASE_METHOD(Fixture, "configuration values", "[clingo]") {
     check("clingcon.translate_distinct", "11", "11");
     check("clingcon.translate_opt", "12", "12");
     check("clingcon.opt_scheme", "levels", "levels");
-    check("clingcon.opt_scheme", "bisect,0.5", "bisect,0.5");
-    check("clingcon.opt_scheme", "bisect", "bisect,2");
+    check("clingcon.opt_scheme", "bisect", "bisect");
     check("clingcon.opt_scheme", "joint", "joint");
     check("clingcon.opt_limit", "10,2.5,1", "10,2.5,1");
     check("clingcon.opt_limit", "10,2", "10,2,1.5");
     check("clingcon.opt_limit", "10", "10,3,1.5");
-    for (auto const *value : {"levels,1", "bisect,-1", "bisect,", "bisect,1001", "bisect,1,1", "x"}) {
+    for (auto const *value : {"levels,1", "bisect,1", "bisect,", "x"}) {
         REQUIRE_THROWS(cfg["clingcon.opt_scheme"] = value);
     }
     for (auto const *value : {"", "x", "1,", "1,-1", "1,1,0.5", "1,1,1,1", "1,1,1,"}) {

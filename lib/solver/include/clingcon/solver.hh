@@ -707,7 +707,7 @@ class Solver {
     [[nodiscard]] auto cycle_detector() -> CycleDetector & { return cycle_detector_; }
 
     //! Get the state of the minimize constraint.
-    [[nodiscard]] auto minimize_state() -> MinimizeState & { return minimize_state_; }
+    [[nodiscard]] auto objective_state() -> ObjectiveState & { return objective_state_; }
 
     //! Propagate the minimize constraint if its state changed or if it might not
     //! have been propagated on the given level.
@@ -1040,7 +1040,7 @@ class Solver {
     //! State of the directives to follow.
     DirectiveState directives_;
     //! State of the minimize constraint.
-    MinimizeState minimize_state_;
+    ObjectiveState objective_state_;
     //! The minimize constraint might not have been fully propagated below this
     //! level. See Solver::update_minimize.
     level_t minimize_level_{0};

@@ -42,7 +42,7 @@ These options control how constraints are simplified and
 
 | Option                             | Description                                                    | Default        |
 | :--------------------------------- | :------------------------------------------------------------- | :------------- |
-| `--opt-scheme={joint,levels,bisect[,<f>]}` | Configure how to approach the optimum, see [schemes][s]. | `joint`      |
+| `--opt-scheme={joint,levels,bisect}`       | Configure how to approach the optimum, see [schemes][s]. | `joint`      |
 | `--opt-limit=<n>[,<f>[,<g>]]`      | Limit the effort per target when bisecting costs.              | `1000,3,1.5`   |
 
 ## Search
