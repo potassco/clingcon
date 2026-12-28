@@ -20,6 +20,27 @@ Changes to the encoding usually have a larger effect than options:
 - **Break symmetries.** For example, order machines that are interchangeable.
 - **Keep sums short.** If the same partial sum is used multiple times, introduce
   a variable for it.
+- **Put costs directly into the objective.** Do not define variables for costs
+  with large sums if they are only used in the objective. Such definitions can
+  distract the search from finding a first solution.
+
+For example, the first program introduces variables to count expensive
+assignments, while the second one adds the costs to the objective:
+
+```clingo title="indirect.lp"
+{ assign(1..3) } >= 2.
+&dom { 0..1 } = cost(X) :- X = 1..3.
+&sum { cost(X) } = 1 :- assign(X).
+&sum { cost(X) } = 0 :- not assign(X), X = 1..3.
+&dom { 0..3 } = total.
+&sum { cost(X) : X = 1..3 } = total.
+&minimize { total }.
+```
+
+```clingo title="direct.lp"
+{ assign(1..3) } >= 2.
+&minimize { 1 : assign(X) }.
+```
 
 ## Use Threads
 
@@ -41,6 +62,11 @@ example, `--configuration=trendy` or `--configuration=handy`.
     SAT preprocessing, which is enabled by some configurations, can lead to
     wrong results in the current development version of *clingo* 6. Add
     `--sat-prepro=no` when using a configuration other than the default.
+
+If no solution is found at all, try `--score-other=no`. The search then pays
+less attention to variables in the clauses added by *clingcon*. This helps if
+there are constraints with hundreds of variables but can also make it harder to
+improve solutions afterward.
 
 ## Options
 
