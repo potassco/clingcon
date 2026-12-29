@@ -110,7 +110,8 @@ SATISFIABLE
 ```
 
 An interval may start right where another one ends. Lengths have to be integers
-that are known after grounding; variables are not supported.
+that are known after grounding; variables are not supported. Intervals whose
+length is not positive are ignored.
 
 The start of an interval can also have form `x+c` or `c` for an integer `c`. The
 latter stands for an interval that cannot be moved, for example, a break during
