@@ -548,7 +548,12 @@ TEST_CASE_METHOD(Fixture, "configuration values", "[clingo]") {
     }
     check("clingcon.translate_clauses", "10,20", "10,20");
     check("clingcon.translate_pb", "0.5,10", "0.5,10");
-    check("clingcon.translate_pb", "0.5", "0.5,20");
+    check("clingcon.translate_pb", "0.25", "0.25,10");
+    for (auto const *value : {"", "x", "-1", "-0.5,10", "1,", "1,-1", "-1,30"}) {
+        CAPTURE(value);
+        REQUIRE_THROWS(cfg["clingcon.translate_pb"] = value);
+        REQUIRE(cfg["clingcon.translate_pb"].value() == "0.25,10");
+    }
     check("clingcon.translate_distinct", "11", "11");
     check("clingcon.translate_opt", "12", "12");
     check("clingcon.opt_scheme", "levels", "levels");

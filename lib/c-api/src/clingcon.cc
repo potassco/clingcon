@@ -331,10 +331,11 @@ class ConfigPB {
 
     void set(std::string_view value) {
         auto comma = value.find(',');
-        auto limit = comma != std::string_view::npos ? parse_num<uint32_t>(value.substr(comma + 1))
-                                                     : DEFAULT_PREFER_CLAUSE_LIMIT;
-        cfg_->set_weight_constraint_ratio(parse_num<double>(value.substr(0, comma)));
-        cfg_->set_prefer_clause_limit(limit);
+        auto ratio = parse_num<double>(value.substr(0, comma), 0);
+        if (comma != std::string_view::npos) {
+            cfg_->set_prefer_clause_limit(parse_num<uint32_t>(value.substr(comma + 1)));
+        }
+        cfg_->set_weight_constraint_ratio(ratio);
     }
 
     [[nodiscard]] auto get() const -> std::optional<std::string> {
