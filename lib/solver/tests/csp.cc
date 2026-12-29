@@ -192,6 +192,14 @@ TEST_CASE_METHOD(Fixture, "disjoint", "[solving]") {
     REQUIRE(solve("{a}. &disjoint{0@2; 2@1} :- a.") == S({"", "a"}));
     REQUIRE(solve("{a}. &disjoint{0@2; 1@1} :- a.") == S({""}));
     REQUIRE(solve("&disjoint{0@2; 2@1; 1@1}.") == S({}));
+    // the difference of the offsets cannot be represented
+    REQUIRE(solve("&dom{0..1}=x. &dom{0..0}=y. &disjoint{x+1000000000@1; y-1000000000@1}.") ==
+            S({"x=0 y=0", "x=1 y=0"}));
+    REQUIRE(solve("&dom{0..1}=x. &dom{0..0}=y. {a}. &disjoint{x-1000000000@1000000000; y+1000000000@1} :- a.") ==
+            S({"a x=0 y=0", "a x=1 y=0", "x=0 y=0", "x=1 y=0"}));
+    REQUIRE(solve("&dom{-1000000000.. -999999999}=x. &dom{1000000000}=y. &disjoint{x+1000000000@1; y-1000000000@1}.") ==
+            S({"x=-999999999 y=1000000000"}));
+    REQUIRE(solve("&disjoint{1000000000@1; -1000000000@1}.") == S({""}));
     // large values
     REQUIRE(solve("&dom{1000000000..1000000001}=x. "
                   "&disjoint{x+1000000000@1000000000; 2000000000/2@1000000000; 0@1000000000}.") ==
@@ -212,6 +220,10 @@ TEST_CASE_METHOD(Fixture, "distinct", "[solving]") {
         REQUIRE(solve("&distinct { 0; 1 }.", 0, 1) == S({""}));
         REQUIRE(solve("&distinct { 2*x; (1+1)*x }.", 0, 1) == S({}));
         REQUIRE(solve("&distinct { y-x; x-y }.", 0, 1) == S({"x=0 y=1", "x=1 y=0"}));
+        // the difference of the constants cannot be represented
+        REQUIRE(solve("&distinct { x+1000000000; x-1000000000 }.", 0, 1) == S({"x=0", "x=1"}));
+        REQUIRE(solve("&distinct { 1000000000; -1000000000 }.", 0, 1) == S({""}));
+        REQUIRE(solve("&distinct { 2*x-1000000000; 1000000000-3*x }.", 0, 1) == S({"x=0", "x=1"}));
         REQUIRE(solve("&distinct { x; y } :- c. &sum { x } = y :- not c. {c}.", 0, 1) ==
                 S({"c x=0 y=1", "c x=1 y=0", "x=0 y=0", "x=1 y=1"}));
     }

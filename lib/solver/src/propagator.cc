@@ -141,19 +141,23 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
 
     //! Add a distinct constraint.
     //!
-    //! Binary distinct constraints will be represented with a sum constraint.
+    //! Binary distinct constraints will be represented with sum constraints if
+    //! possible.
     [[nodiscard]] auto add_distinct(lit_t lit, std::vector<std::pair<CoVarVec, val_t>> const &elems) -> bool override {
         if (cc_.assignment().is_false(lit)) {
             return true;
         }
 
-        if (elems.size() > 2) {
-            propagator_.add_constraint(DistinctConstraint::create(lit, elems, propagator_.config().sort_constraints));
+        if (elems.size() < 2) {
             return true;
         }
 
-        if (elems.size() < 2) {
+        auto add = [&]() -> bool {
+            propagator_.add_constraint(DistinctConstraint::create(lit, elems, propagator_.config().sort_constraints));
             return true;
+        };
+        if (elems.size() > 2) {
+            return add();
         }
 
         // Note: even though translation is also handled in constraints, it is
@@ -167,26 +171,29 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
         for (auto [co, var] : elems_b) {
             celems.emplace_back(-co, var);
         }
-        auto rhs = fixed_b - fixed_a;
-        rhs += simplify(celems, true);
-        return add_either_(lit, celems, rhs - 1, -rhs - 1);
+        auto rhs = sum_t{fixed_b} - fixed_a + simplify(celems, true);
+        return fits_either_(rhs - 1, -rhs - 1) ? add_either_(lit, celems, rhs - 1, -rhs - 1) : add();
     }
 
     //! Add a disjoint constraint.
     //!
-    //! Binary disjoint constraints will be represented with sum constraints.
+    //! Binary disjoint constraints will be represented with sum constraints if
+    //! possible.
     [[nodiscard]] auto add_disjoint(lit_t lit, DisjointElementVec const &elems) -> bool override {
         if (cc_.assignment().is_false(lit)) {
             return true;
         }
 
-        if (elems.size() > 2) {
-            propagator_.add_constraint(DisjointConstraint::create(lit, elems));
+        if (elems.size() < 2) {
             return true;
         }
 
-        if (elems.size() < 2) {
+        auto add = [&]() -> bool {
+            propagator_.add_constraint(DisjointConstraint::create(lit, elems));
             return true;
+        };
+        if (elems.size() > 2) {
+            return add();
         }
 
         // Note: Either the first interval ends before the second one starts or
@@ -203,7 +210,9 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
         }
         static_cast<void>(simplify(celems, true));
         auto diff = sum_t{b.offset} - a.offset;
-        return add_either_(lit, celems, check_valid_value(diff - a.weight), check_valid_value(-diff - b.weight));
+        auto rhs_a = diff - a.weight;
+        auto rhs_b = -diff - b.weight;
+        return fits_either_(rhs_a, rhs_b) ? add_either_(lit, celems, rhs_a, rhs_b) : add();
     }
 
     [[nodiscard]] auto add_dom(lit_t lit, var_t var, IntervalSet<val_t> const &elems) -> bool override {
@@ -353,13 +362,19 @@ class ConstraintBuilder final : public AbstractConstraintBuilder {
         }
     }
 
+    //! Check if the right-hand sides passed to `add_either_` can be represented.
+    [[nodiscard]] static auto fits_either_(sum_t rhs_a, sum_t rhs_b) -> bool {
+        auto fits = [](sum_t rhs) -> bool { return MIN_VAL <= rhs && rhs <= MAX_VAL; };
+        return fits(rhs_a) && fits(rhs_b);
+    }
+
     //! Add constraint `lit -> elems <= rhs_a || -elems <= rhs_b`.
     //!
     //! The two inequalities must exclude each other. This ensures that the
     //! literals introduced for them are determined by the values of the
     //! variables and solutions are not duplicated.
-    [[nodiscard]] auto add_either_(lit_t lit, CoVarVec elems, val_t rhs_a, val_t rhs_b) -> bool {
-        assert(static_cast<sum_t>(rhs_a) + rhs_b < 0);
+    [[nodiscard]] auto add_either_(lit_t lit, CoVarVec elems, sum_t rhs_a, sum_t rhs_b) -> bool {
+        assert(rhs_a + rhs_b < 0);
         if (elems.empty()) {
             return rhs_a >= 0 || rhs_b >= 0 || cc_.add_clause(std::to_array({-lit}));
         }
