@@ -613,6 +613,34 @@ TEST_CASE_METHOD(Fixture, "statistics", "[solving]") {
     REQUIRE(count("unsat") == std::pair{0.0, 1.0});
 }
 
+TEST_CASE_METHOD(Fixture, "statistics about removed constraints", "[solving]") {
+    auto ctl = Clingo::Control{lib, {"1"}};
+    auto &prp = ctl.register_propagator(std::make_unique<Propagator>(lib));
+    prp.config() = make_config(0, 0, 0, 0, 0, 0, 3, true, false, false);
+    ctl.parse_string(THEORY);
+
+    auto prg = Clingo::AST::Program{lib};
+    auto state = RewriteState{};
+    // the constraint is implied by the bounds added in the second step
+    auto const *str = "&sum{ x; y } <= 4. #program ext. &sum{ x } <= 1. &sum{ y } <= 1.";
+    Clingo::AST::parse(lib, str, [&](auto const &stm) -> auto {
+        transform(lib, stm, state, [&](Clingo::AST::Node const &stm) -> auto { prg.add(stm); }, true);
+    });
+    ctl.join(prg);
+
+    auto count = [&](char const *part) -> std::pair<double, double> {
+        ctl.ground({{part, {}}});
+        auto hnd = SolveEventHandler{prp};
+        REQUIRE(ctl.solve({}, std::ref(hnd)).satisfiable());
+        auto get = [&](char const *key) -> double {
+            return ctl.stats()[key]["Clingcon"]["Problem"]["Constraints"].value();
+        };
+        return {get("user_step"), get("user_accu")};
+    };
+    REQUIRE(count("base") == std::pair{1.0, 1.0});
+    REQUIRE(count("ext") == std::pair{-1.0, 0.0});
+}
+
 TEST_CASE_METHOD(Fixture, "unbounded variables", "[solving]") {
     // Get the number for each step together with the accumulated one.
     auto unbounded = [&](std::string const &str, std::vector<char const *> const &parts = {"base"}) {

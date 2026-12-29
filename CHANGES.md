@@ -52,7 +52,7 @@
 - add support for offsets and fixed starts in `&disjoint` constraints, as in `&disjoint { x+1@2; 5@3 }` (#39)
 - improve translation of `&disjoint` constraints with two elements
 - fix `&distinct` constraints with two elements whose constants differ a lot
-- fix number of constraints in statistics when solving multiple times with an objective
+- fix number of constraints in statistics when solving multiple times
 - fix quadratic setup time for programs with many constraints that are facts
 - fix objectives and translated constraints with large values or coefficients
 - fix objectives being translated despite `--translate-opt=0` if their variables are fixed

@@ -182,8 +182,8 @@ struct Statistics {
     double time_translate = 0;
     double time_simplify = 0;
     uint64_t num_variables = 0;
-    uint64_t num_unbounded = 0; //!< number of variables without bounds after simplification
-    uint64_t num_constraints = 0;
+    uint64_t num_unbounded = 0;  //!< number of variables without bounds after simplification
+    int64_t num_constraints = 0; //!< negative if more constraints of previous steps are removed than added
     uint64_t num_clauses = 0;
     uint64_t num_literals = 0;
     uint64_t translate_removed = 0;
