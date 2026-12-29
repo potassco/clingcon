@@ -48,6 +48,9 @@ if(CLINGCON_BUILD_TESTS)
     add_app_test(fsG 30 "Models +: 13" "${fs}/fsG.lp" "${fs}/fsI.lp" -c bound=16 0)
     add_app_test(golomb-ruler 30 "Models +: 8" "${examples}/golomb-ruler/golomb.lp" -c l=18 -c o=6 0)
     add_app_test(knapsack 30 "Optimization: -13[\r\n]+OPTIMUM FOUND" "${examples}/knapsack/knapsack.lp" 0)
+    add_app_test(false-objective 30 "Models +: 1[^0-9]" "${tests}/objective.lp" 0 -q --time-limit=20)
+    add_app_test(false-objective-csp 30 "Models +: 1[^0-9]"
+        "${tests}/objective.lp" 0 -q --time-limit=20 --translate-opt=0)
     add_app_test(move 30 "Optimization: 15[\r\n]+OPTIMUM FOUND" "${examples}/move/encoding.lp" 0)
     add_app_test(n-queens 30 "Models +: 4" "${examples}/n-queens/encoding.lp" -c n=6 0)
     add_app_test(priorities 30 "Cost: 14@2 3@1[\r\n]+SATISFIABLE"

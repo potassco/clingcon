@@ -694,6 +694,8 @@ TEST_CASE_METHOD(Fixture, "priorities", "[solving]") {
     // conditions
     REQUIRE(solve(base + "{a}. &minimize{ x@2 : a; 1@1 : not a; y@0 }.") == S({"a x=0 y=4"}));
     REQUIRE(solve(base + "{a}. &minimize{ x@1 : a; 1@2 : a; y@0 }.") == S({"x=4 y=0", "x=5 y=0"}));
+    // elements with false conditions
+    REQUIRE(solve(base + "{a}. :- a. &minimize{ x@1 : a; y@0 }.") == S({"x=4 y=0", "x=5 y=0"}));
     // the values of the first level would leave no room for the others if the
     // levels were combined into one sum
     REQUIRE(solve("&dom{0..3} = x. &dom{0..3} = y. &dom{0..3} = z. &sum{ x; y; z } >= 5. "

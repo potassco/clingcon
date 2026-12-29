@@ -630,6 +630,12 @@ template <class TermVec, bool is_sum = true>
         if (!parse_conditional_elem(lib, builder, element, term, elems)) {
             return false;
         }
+        // Note: There has to be a cost even if the conditions of all elements
+        // are false. Otherwise, the same solutions could be enumerated over and
+        // over again because the enumeration relies on improving costs.
+        if (elems.empty()) {
+            builder.add_minimize(0, INVALID_VAR, priority);
+        }
         for (auto &[co, var] : elems) {
             builder.add_minimize(safe_mul(factor, co), var, priority);
         }
