@@ -143,8 +143,9 @@ to approach the optimum:
     up temporarily; see option `--opt-limit`.
 
 The schemes `levels` and `bisect` have no effect if the search space is split
-among threads (`--parallel-mode=<n>,split`). They are also less effective when
-solving with assumptions.
+among threads (`--parallel-mode=<n>,split`). When solving with assumptions, they
+are less effective unless `--enum-mode=user` is selected, which is the default
+when optimizing with the *clingcon* application.
 
 By default, the solver prefers values that lead to small costs for the variables
 in the objective. With option `--sign-opt=follow`, this is extended to variables

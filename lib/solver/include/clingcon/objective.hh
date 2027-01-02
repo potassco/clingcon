@@ -192,9 +192,12 @@ class ObjectiveState {
   public:
     //! Synchronize with the shared objective.
     //!
+    //! The flag `fixed_root` indicates that the root level of the assignment only
+    //! consists of literals assumed in the whole solve step.
+    //!
     //! Returns false if propagation has to stop. In this case, the function has
     //! to be called again later.
-    [[nodiscard]] auto update(AbstractClauseCreator &cc, SharedObjective &shared) -> bool;
+    [[nodiscard]] auto update(AbstractClauseCreator &cc, SharedObjective &shared, bool fixed_root) -> bool;
 
     //! Check if the objective changed since the last call to this function.
     [[nodiscard]] auto changed() -> bool { return std::exchange(changed_, false); }
@@ -222,7 +225,7 @@ class ObjectiveState {
     //!
     //! A guard can also be false because of a decision or an assumption about a
     //! part of the search space, which does not refute it.
-    [[nodiscard]] auto is_refuted_(Clingo::Assignment const &ass) const -> bool;
+    [[nodiscard]] auto is_refuted_(Clingo::Assignment const &ass, bool fixed_root) const -> bool;
 
     //! Load the shared objective.
     void load_(SharedObjective const &shared);
@@ -235,10 +238,10 @@ class ObjectiveState {
     //! A literal that is added as a tagged fact.
     //!
     //! All literals up to its decision level hold in the current solve step.
-    //! Literals on higher levels might depend on assumptions about a part of
-    //! the search space, for example, if it is split among threads. Hence,
-    //! guards are often not refuted with assumptions. The remaining levels are
-    //! then optimized together.
+    //! Unless the root level is fixed, literals on higher levels might depend on
+    //! assumptions about a part of the search space, for example, if it is split
+    //! among threads. Guards are then often not refuted with assumptions and the
+    //! remaining levels are optimized together.
     lit_t fact_{0};
     bool fixed_{false}; //!< whether the guard has to be true
     bool active_{false};

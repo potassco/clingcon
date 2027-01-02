@@ -187,6 +187,13 @@ class Propagator final : public Clingo::Heuristic {
     //! decision is a thread-local literal cannot be split.
     void set_split_search(bool split) { split_search_ = split; }
 
+    //! Set whether only assumptions of the solve call are on the root level.
+    //!
+    //! Otherwise, it might also have literals that restrict the search to a part
+    //! of the search space. Targets are then only refuted if this does not
+    //! depend on assumptions.
+    void set_fixed_root(bool fixed) { fixed_root_ = fixed; }
+
     //! Check if the propagator has a minimize constraint.
     [[nodiscard]] auto has_minimize() const -> bool { return minimize_ != nullptr; }
     //! Get a reference to the propagator's minimize constraint.
@@ -282,6 +289,7 @@ class Propagator final : public Clingo::Heuristic {
     bool ignored_directives_{false};        //!< whether there are directives that no solver follows
     bool opt_mode_{false};                  //!< whether a mode or bounds to optimize have been selected
     bool split_search_{false};              //!< whether the search space is split among threads
+    bool fixed_root_{false};                //!< whether only assumptions are on the root level
     bool warned_opt_mode_{false};           //!< whether there has been a warning about the mode
     bool show_{false};                      //!< whether there is a show statement
 };

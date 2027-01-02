@@ -153,10 +153,10 @@ seq((T1,M),(T2,M),D) :- permutation(T1,T2), duration(T1,M,D).
     //!
     //! In the latter case, models are passed to the theory to enable
     //! optimization and the last model of an optimization run is optimal.
-    auto solve(Clingo::Control &ctl, bool last = false) -> RV {
+    auto solve(Clingo::Control &ctl, bool last = false, Clingo::ProgramLiteralVector const &assumptions = {}) -> RV {
         using namespace Clingo;
         RV result;
-        for (auto &&m : ctl.start_solve({}, SolveFlags::yield, Handler{theory, last})) {
+        for (auto &&m : ctl.start_solve(assumptions, SolveFlags::yield, Handler{theory, last})) {
             if (last) {
                 result.clear();
             }
@@ -511,6 +511,32 @@ TEST_CASE_METHOD(Fixture, "solving task-assignment", "[clingo]") {
     theory.prepare(ctl);
     auto result = solve(ctl);
     REQUIRE(solve(ctl) == sols());
+}
+
+TEST_CASE_METHOD(Fixture, "refute targets with assumptions", "[clingo]") {
+    // without user mode, the root level might not just consist of assumptions
+    auto [mode, expected] = GENERATE(Catch::Generators::table<char const *, bool>({{"user", true}, {"bt", false}}));
+    CAPTURE(mode);
+    ctl.config()["solve"]["enum_mode"] = mode;
+    cfg["clingcon.opt_scheme"] = "bisect";
+    cfg["clingcon.sign_opt"] = "no";
+    cfg["clingcon.sign_value"] = "+";
+    theory.rewrite(lib, ctl, "{ a; b }. &dom { 0..1000 } = x. &sum { x } >= 137 :- a. &minimize { x }.");
+    ctl.ground();
+    auto lit_a = ctl.base().get(sym_a).value().literal(); // NOLINT
+    auto lit_b = ctl.base().get(sym_b).value().literal(); // NOLINT
+    auto optimize = [&](Clingo::ProgramLiteralVector const &assumptions) -> double {
+        theory.prepare(ctl);
+        auto result = solve(ctl, true, assumptions);
+        REQUIRE(result.size() == 1);
+        return result.front().first.front().second;
+    };
+    auto refuted = [&]() -> bool { return ctl.stats()["user_step"]["Clingcon"]["Targets"][0]["Refuted"].value() > 0; };
+    REQUIRE(optimize({lit_b, lit_a}) == 137);
+    REQUIRE(refuted() == expected);
+    // refuted targets do not affect later calls
+    REQUIRE(optimize({lit_b, -lit_a}) == 0);
+    REQUIRE(optimize({lit_a}) == 137);
 }
 
 #ifndef __EMSCRIPTEN__

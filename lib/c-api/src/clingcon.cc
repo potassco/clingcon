@@ -706,7 +706,12 @@ struct clingcon_theory {
             theory->configure_watches(ctl);
             theory->warn_record(ctl);
             auto parallel = std::string{ctl.config()["solve"]["parallel_mode"].value().value_or("1")};
-            theory->propagator.set_split_search(!parallel.starts_with("1,") && parallel.ends_with(",split"));
+            auto split = !parallel.starts_with("1,") && parallel.ends_with(",split");
+            theory->propagator.set_split_search(split);
+            // Note: In other modes, clasp can restrict the search to parts of the
+            // search space by splitting it after the first solution or by adding
+            // further assumptions to query consequences.
+            theory->propagator.set_fixed_root(!split && ctl.config()["solve"]["enum_mode"].value() == "user");
             theory->propagator.set_opt_mode(ctl.config()["solve"]["opt_mode"].value() != "opt");
         }
         CLINGO_CATCH;

@@ -909,7 +909,7 @@ void Propagator::do_check(Clingo::Assignment ass, Clingo::PropagateControl contr
 
     if (minimize_ != nullptr) {
         auto &state = solver.objective_state();
-        if (!state.update(cc, objective_)) {
+        if (!state.update(cc, objective_, fixed_root_)) {
             return;
         }
         solver.update_minimize(*minimize_, dl, state.changed());

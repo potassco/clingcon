@@ -162,7 +162,7 @@ void SharedObjective::update_(bool select) {
     ++version_;
 }
 
-auto ObjectiveState::update(AbstractClauseCreator &cc, SharedObjective &shared) -> bool {
+auto ObjectiveState::update(AbstractClauseCreator &cc, SharedObjective &shared, bool fixed_root) -> bool {
     auto ass = cc.assignment();
     auto was_active = std::exchange(active_, false);
     load_(shared);
@@ -192,7 +192,7 @@ auto ObjectiveState::update(AbstractClauseCreator &cc, SharedObjective &shared) 
             fixed_ = true;
             return cc.add_clause({{guard_}}, Clingo::ClauseFlags::tag);
         }
-    } else if (guard_ != 0 && is_refuted_(ass)) {
+    } else if (guard_ != 0 && is_refuted_(ass, fixed_root)) {
         shared.refute(step_);
         guard_ = 0;
         load_(shared);
@@ -233,10 +233,10 @@ auto ObjectiveState::decide(Clingo::Assignment const &ass) const -> lit_t {
     return guard_ != 0 && !ass.is_true(guard_) && !ass.is_false(guard_) ? guard_ : 0;
 }
 
-auto ObjectiveState::is_refuted_(Clingo::Assignment const &ass) const -> bool {
+auto ObjectiveState::is_refuted_(Clingo::Assignment const &ass, bool fixed_root) const -> bool {
     auto fact_level = fact_ != 0 && ass.is_true(fact_) ? ass.level(fact_) : 0;
     assert(fact_level <= 1);
-    return ass.is_false(guard_) && ass.level(guard_) <= fact_level;
+    return ass.is_false(guard_) && ass.level(guard_) <= (fixed_root ? ass.root_level() : fact_level);
 }
 
 void ObjectiveState::load_(SharedObjective const &shared) {
